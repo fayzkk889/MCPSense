@@ -1,5 +1,14 @@
 export function mcpGuide({command, product}) {
   return `<section id="mcp"><h2>03 / Connect your coding assistant</h2>
+    <p>Two commands. The second one finds Claude Code, Claude Desktop, Cursor, Codex and Copilot on your computer and connects MCPSense to each.</p>
+    ${command('npm install -g mcpsense@latest\nmcpsense mcp install','Copy install and connect commands')}
+    <p>Run it from the project you want to inspect. Requires Node.js 22+ and <strong>MCPSense 0.5.2 or newer</strong>. Go users can install with Go, then run the same second command. Your existing MCP servers and settings are kept, with a backup.</p>
+    <ul>
+      <li><strong>Claude Code:</strong> start a new session and run <code>/mcp</code> to check the connection. MCPSense follows whichever project you open.</li>
+      <li><strong>Claude Desktop:</strong> quit it fully from the tray or menu bar, then reopen it.</li>
+      <li><strong>Cursor, Codex and Copilot:</strong> restart the app and approve MCPSense if asked.</li>
+    </ul>
+    <p>Then ask your assistant to run <code>mcpsense_status</code>.</p>
     <div id="vscode">
       <h3>Open in VS Code</h3>
       <p>Open a local project in desktop VS Code. With Node.js 22+ and npm available, enter that project’s full folder path to review the MCPSense configuration in VS Code.</p>
@@ -11,11 +20,9 @@ export function mcpGuide({command, product}) {
       </form>
       <p id="vscode-install-note">The path goes directly to VS Code. First start downloads npm version ${product.stable}. Scanning is offline and read-only by default. This link sets up an editor-managed MCP connection. For the native Copilot harness or shared CLI updates, use terminal setup below.</p>
     </div>
-    <h3>Set up from the terminal</h3>
-    <p>Requires <strong>MCPSense 0.5.0 or newer</strong>. Install with either route above, then check <code>mcpsense version</code>. The CLI and MCP tools come in the same package; there is no second server to install.</p>
-    <p>Open the project directory you want to inspect. For Cursor:</p>
-    ${command('mcpsense mcp install --client cursor --root .','Copy Cursor MCP setup command')}
-    <p>Replace <code>cursor</code> with <code>vscode</code>, <code>copilot</code>, <code>claude-code</code>, <code>claude-desktop</code> or <code>codex</code> for your client. Other clients that support local stdio MCP can use the command and arguments printed by <code>mcpsense mcp config --client generic --root .</code> in their own settings. Restart the client’s MCP connection after setup.</p>
+    <h3>Choose one app or change its project</h3>
+    ${command('mcpsense mcp install --client cursor','Copy Cursor MCP setup command')}
+    <p>Replace <code>cursor</code> with <code>vscode</code>, <code>copilot</code>, <code>claude-code</code>, <code>claude-desktop</code> or <code>codex</code>. Except in Claude Code, each connection covers one project. To switch, open the other project and add <code>--replace</code>. Other clients that support local stdio MCP can use the command and arguments printed by <code>mcpsense mcp config --client generic --root .</code> in their own settings. Restart the client’s MCP connection after setup.</p>
     <p>For OpenCode, see the <a href="${product.github}/blob/main/docs/mcp.md#connect-once">connection guide</a> for the 1.x and V2 configuration formats.</p>
     <h3>Ask for one real inspection</h3>
     <p>For a first scan in any client, connect a disposable project and run <code>mcpsense init --example</code> in its folder. Then ask your assistant:</p>

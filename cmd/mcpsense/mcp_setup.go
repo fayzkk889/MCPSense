@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/fayzkk889/MCPSense/internal/nodebridge"
 	"github.com/fayzkk889/MCPSense/internal/utils"
@@ -15,15 +17,27 @@ import (
 
 const mcpClients = "cursor, vscode, copilot, claude-code, claude-desktop, codex, opencode, opencode-v2 or generic"
 
+// Claude Code keeps project history beside its servers, so its file can be large.
+const maxMCPConfig = 32 << 20
+
+var codexEntry = regexp.MustCompile(`(?m)^\[mcp_servers\.mcpsense\][^\n]*\n(?:[^\[\n][^\n]*(?:\n|\z)|\n)*`)
+
+type mcpSetup struct {
+	config                                    string
+	root                                      string
+	rootSelected                              bool
+	network, execute, private, write, replace bool
+}
+
 func mcpSetupCmd(install bool) *cobra.Command {
-	client, root, config := "generic", ".", ""
-	network, execute, private, write := false, false, false, false
+	var setup mcpSetup
+	client := ""
 	use, short := "config", "Print a client configuration for this exact installed CLI/MCP version"
 	if install {
-		use, short = "install", "Add MCPSense to a client while preserving its existing MCP servers and settings"
+		use, short = "install", "Add MCPSense to your AI apps while preserving their existing MCP servers and settings"
 	}
 	command := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		absolute, err := nodebridge.Abs(root)
+		absolute, err := nodebridge.Abs(setup.root)
 		if err != nil {
 			return err
 		}
@@ -35,139 +49,295 @@ func mcpSetupCmd(install bool) *cobra.Command {
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("root must be an existing project directory")
 		}
-		if (execute || private) && !network {
+		if (setup.execute || setup.private) && !setup.network {
 			return fmt.Errorf("live execution and private endpoints also require --allow-network")
 		}
-		program, args, platform, err := mcpLaunchInfo()
+		setup.root = absolute
+		setup.rootSelected = cmd.Flags().Changed("root")
+		if !install {
+			if client == "" {
+				client = "generic"
+			}
+			return setup.print(cmd, client)
+		}
+		if client == "" && setup.config != "" {
+			client = "generic"
+		}
+		if client != "" {
+			return setup.install(cmd, client)
+		}
+		detected, err := detectMCPClients()
 		if err != nil {
 			return err
 		}
-		args = append(args, "mcp", "serve", "--root", absolute)
-		for _, option := range []struct {
-			enabled bool
-			flag    string
-		}{
-			{network, "--allow-network"}, {execute, "--allow-exec"}, {private, "--allow-private-network"}, {write, "--allow-write"},
-		} {
-			if option.enabled {
-				args = append(args, option.flag)
-			}
+		if len(detected) == 0 {
+			return fmt.Errorf("no supported AI app was found for this user; choose one with --client: %s", mcpClients)
 		}
-		entry := map[string]interface{}{"command": program, "args": args}
-		key := "mcpServers"
-		switch client {
-		case "generic", "cursor", "claude-desktop", "claude-code", "copilot":
-		case "vscode":
-			key = "servers"
-			entry["type"] = "stdio"
-		case "codex":
-			key = "mcp_servers"
-		case "opencode", "opencode-v2":
-			key = "mcp"
-			if client == "opencode-v2" {
-				key = "mcp.servers"
+		failed := []string{}
+		for _, name := range detected {
+			fmt.Fprintf(cmd.OutOrStdout(), "== %s\n", name)
+			if err := setup.install(cmd, name); err != nil {
+				failed = append(failed, name)
+				fmt.Fprintf(cmd.OutOrStdout(), "Not configured: %v\n", err)
 			}
-			entry = map[string]interface{}{"type": "local", "command": append([]string{program}, args...)}
-		default:
-			return fmt.Errorf("client must be %s", mcpClients)
+			fmt.Fprintln(cmd.OutOrStdout())
 		}
-		if !install {
-			servers := map[string]interface{}{"mcpsense": entry}
-			document := map[string]interface{}{key: servers}
-			if key == "mcp.servers" {
-				document = map[string]interface{}{"mcp": map[string]interface{}{"servers": servers}}
-			}
-			if client == "codex" {
-				encoded, err := toml.Marshal(document)
-				if err != nil {
-					return err
-				}
-				_, err = cmd.OutOrStdout().Write(encoded)
-				return err
-			}
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			encoder.SetIndent("", "  ")
-			return encoder.Encode(document)
+		fmt.Fprintln(cmd.OutOrStdout(), "VS Code and OpenCode use project settings; add them with --client vscode or --client opencode.")
+		if len(failed) > 0 {
+			return fmt.Errorf("setup did not complete for: %s", strings.Join(failed, ", "))
 		}
-		if config == "" && (client == "opencode" || client == "opencode-v2") {
-			config, err = openCodeProjectConfig(absolute)
-			if err != nil {
-				return err
-			}
+		return nil
+	}}
+	clientHelp := mcpClients
+	if install {
+		clientHelp += " (default: every detected app)"
+	}
+	command.Flags().StringVar(&client, "client", "", clientHelp)
+	command.Flags().StringVar(&setup.root, "root", ".", "Project directory the assistant is permitted to inspect; without it, Claude Code uses whichever project is open")
+	if install {
+		command.Flags().StringVar(&setup.config, "config", "", "Override the client's configuration file path")
+		command.Flags().BoolVar(&setup.replace, "replace", false, "Replace an existing mcpsense entry, for example to change its project; a backup is kept")
+	}
+	command.Flags().BoolVar(&setup.network, "allow-network", false, "Grant optional live metadata and OSV advisory lookups")
+	command.Flags().BoolVar(&setup.execute, "allow-exec", false, "Grant optional execution of explicitly selected MCP programs")
+	command.Flags().BoolVar(&setup.private, "allow-private-network", false, "Grant optional private/loopback endpoints")
+	command.Flags().BoolVar(&setup.write, "allow-write", false, "Grant explicit report exports and reviewed baseline changes")
+	return command
+}
+
+// followsProject reports a Claude Code connection for all projects. The server
+// resolves its root from the project Claude Code opened, so none is pinned.
+func (s mcpSetup) followsProject(client string) bool {
+	return client == "claude-code" && !s.rootSelected && s.config == ""
+}
+
+func (s mcpSetup) entry(client string) (key string, entry map[string]interface{}, platform string, err error) {
+	program, args, platform, err := mcpLaunchInfo()
+	if err != nil {
+		return "", nil, "", err
+	}
+	args = append(args, "mcp", "serve")
+	if !s.followsProject(client) {
+		args = append(args, "--root", s.root)
+	}
+	for _, option := range []struct {
+		enabled bool
+		flag    string
+	}{
+		{s.network, "--allow-network"}, {s.execute, "--allow-exec"}, {s.private, "--allow-private-network"}, {s.write, "--allow-write"},
+	} {
+		if option.enabled {
+			args = append(args, option.flag)
 		}
-		if config == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			switch client {
-			case "cursor":
-				config = filepath.Join(home, ".cursor", "mcp.json")
-			case "vscode":
-				config = filepath.Join(absolute, ".vscode", "mcp.json")
-			case "copilot":
-				copilotHome := managementEnv("COPILOT_HOME")
-				if copilotHome == "" {
-					copilotHome = filepath.Join(home, ".copilot")
-				}
-				config = filepath.Join(copilotHome, "mcp-config.json")
-			case "claude-code":
-				config = filepath.Join(absolute, ".mcp.json")
-			case "codex":
-				codexHome := managementEnv("CODEX_HOME")
-				if codexHome == "" {
-					codexHome = filepath.Join(home, ".codex")
-				}
-				config = filepath.Join(codexHome, "config.toml")
-			case "claude-desktop":
-				switch platform {
-				case "win32", "windows":
-					appdata := managementEnv("APPDATA")
-					if appdata == "" {
-						return fmt.Errorf("APPDATA unavailable; pass --config explicitly")
-					}
-					config = filepath.Join(appdata, "Claude", "claude_desktop_config.json")
-				case "darwin":
-					config = filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")
-				case "linux":
-					config = filepath.Join(home, ".config", "Claude", "claude_desktop_config.json")
-				default:
-					return fmt.Errorf("pass the actual Claude Desktop --config path on this platform")
-				}
-			default:
-				return fmt.Errorf("generic installation needs an explicit --config path")
-			}
+	}
+	entry = map[string]interface{}{"command": program, "args": args}
+	key = "mcpServers"
+	switch client {
+	case "generic", "cursor", "claude-desktop", "claude-code", "copilot":
+	case "vscode":
+		key = "servers"
+		entry["type"] = "stdio"
+	case "codex":
+		key = "mcp_servers"
+	case "opencode", "opencode-v2":
+		key = "mcp"
+		if client == "opencode-v2" {
+			key = "mcp.servers"
 		}
+		entry = map[string]interface{}{"type": "local", "command": append([]string{program}, args...)}
+	default:
+		return "", nil, "", fmt.Errorf("client must be %s", mcpClients)
+	}
+	return key, entry, platform, nil
+}
+
+func (s mcpSetup) print(cmd *cobra.Command, client string) error {
+	key, entry, _, err := s.entry(client)
+	if err != nil {
+		return err
+	}
+	servers := map[string]interface{}{"mcpsense": entry}
+	document := map[string]interface{}{key: servers}
+	if key == "mcp.servers" {
+		document = map[string]interface{}{"mcp": map[string]interface{}{"servers": servers}}
+	}
+	if client == "codex" {
+		encoded, err := toml.Marshal(document)
+		if err != nil {
+			return err
+		}
+		_, err = cmd.OutOrStdout().Write(encoded)
+		return err
+	}
+	encoder := json.NewEncoder(cmd.OutOrStdout())
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(document)
+}
+
+func (s mcpSetup) install(cmd *cobra.Command, client string) error {
+	key, entry, platform, err := s.entry(client)
+	if err != nil {
+		return err
+	}
+	configs := []string{s.config}
+	if s.config == "" {
+		configs, err = s.configPaths(client, platform)
+		if err != nil {
+			return err
+		}
+	}
+	out := cmd.OutOrStdout()
+	for _, config := range configs {
 		config, err = nodebridge.Abs(config)
 		if err != nil {
 			return err
 		}
-		backup, changed, err := installMCPConfig(config, key, entry, client == "codex")
+		backup, changed, err := installMCPConfig(config, key, entry, client == "codex", s.replace)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", config, err)
 		}
 		if changed {
-			fmt.Fprintf(cmd.OutOrStdout(), "Configured MCPSense %s in %s\n", version, config)
+			fmt.Fprintf(out, "Configured MCPSense %s in %s\n", version, config)
 		} else {
-			fmt.Fprintln(cmd.OutOrStdout(), "MCPSense already has this configuration.")
+			fmt.Fprintf(out, "MCPSense already has this configuration in %s\n", config)
 		}
 		if backup != "" {
-			fmt.Fprintf(cmd.OutOrStdout(), "Original configuration backup: %s\n", backup)
+			fmt.Fprintf(out, "Original configuration backup: %s\n", backup)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Approved project: %s\nRestart the client, approve the mcpsense connection if prompted, then ask it to run mcpsense_status.\n", absolute)
-		fmt.Fprintln(cmd.OutOrStdout(), "CLI and MCP use this same installed engine. After mcpsense update, restart the MCP connection to load the new release.")
-		return nil
-	}}
-	command.Flags().StringVar(&client, "client", "generic", mcpClients)
-	command.Flags().StringVar(&root, "root", ".", "Project directory the assistant is permitted to inspect")
-	if install {
-		command.Flags().StringVar(&config, "config", "", "Override the client's configuration file path")
 	}
-	command.Flags().BoolVar(&network, "allow-network", false, "Grant optional live metadata and OSV advisory lookups")
-	command.Flags().BoolVar(&execute, "allow-exec", false, "Grant optional execution of explicitly selected MCP programs")
-	command.Flags().BoolVar(&private, "allow-private-network", false, "Grant optional private/loopback endpoints")
-	command.Flags().BoolVar(&write, "allow-write", false, "Grant explicit report exports and reviewed baseline changes")
-	return command
+	if s.followsProject(client) {
+		fmt.Fprintln(out, "Approved project: whichever project you open in Claude Code")
+	} else {
+		fmt.Fprintf(out, "Approved project: %s\n", s.root)
+	}
+	switch client {
+	case "claude-code":
+		if !s.followsProject(client) && s.config == "" {
+			fmt.Fprintln(out, "This connection works only in that project, after you run claude there and approve it. Omit --root to connect every project.")
+		}
+		fmt.Fprintln(out, "Next: start a new Claude Code session, run /mcp to check the connection, then ask it to run mcpsense_status.")
+	case "claude-desktop":
+		fmt.Fprintln(out, "Next: fully quit Claude Desktop (tray or menu bar icon, then Quit), reopen it, then ask it to run mcpsense_status.")
+	default:
+		fmt.Fprintln(out, "Next: restart the client, approve the mcpsense connection if prompted, then ask it to run mcpsense_status.")
+	}
+	return nil
+}
+
+func (s mcpSetup) configPaths(client, platform string) ([]string, error) {
+	switch client {
+	case "opencode", "opencode-v2":
+		path, err := openCodeProjectConfig(s.root)
+		return []string{path}, err
+	case "vscode":
+		return []string{filepath.Join(s.root, ".vscode", "mcp.json")}, nil
+	case "generic":
+		return nil, fmt.Errorf("generic installation needs an explicit --config path")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	switch client {
+	case "cursor":
+		return []string{filepath.Join(home, ".cursor", "mcp.json")}, nil
+	case "copilot":
+		return []string{filepath.Join(envOr("COPILOT_HOME", filepath.Join(home, ".copilot")), "mcp-config.json")}, nil
+	case "codex":
+		return []string{filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "config.toml")}, nil
+	case "claude-code":
+		if !s.followsProject(client) {
+			return []string{filepath.Join(s.root, ".mcp.json")}, nil
+		}
+		return []string{filepath.Join(envOr("CLAUDE_CONFIG_DIR", home), ".claude.json")}, nil
+	case "claude-desktop":
+		directories, err := claudeDesktopDirs(platform, home)
+		if err != nil {
+			return nil, err
+		}
+		paths := []string{}
+		for _, directory := range directories {
+			if isDirectory(directory) {
+				paths = append(paths, filepath.Join(directory, "claude_desktop_config.json"))
+			}
+		}
+		if len(paths) == 0 {
+			paths = append(paths, filepath.Join(directories[0], "claude_desktop_config.json"))
+		}
+		return paths, nil
+	}
+	return nil, fmt.Errorf("client must be %s", mcpClients)
+}
+
+// claudeDesktopDirs lists settings directories, conventional location first.
+// Packaged Windows builds read a private copy instead of %APPDATA%\Claude, and
+// its location changed between builds, so setup covers every one that exists.
+func claudeDesktopDirs(platform, home string) ([]string, error) {
+	switch platform {
+	case "win32", "windows":
+		appdata, local := managementEnv("APPDATA"), managementEnv("LOCALAPPDATA")
+		if appdata == "" {
+			return nil, fmt.Errorf("APPDATA unavailable; pass --config explicitly")
+		}
+		directories := []string{filepath.Join(appdata, "Claude")}
+		if local != "" {
+			directories = append(directories,
+				filepath.Join(local, "Claude-Data", "claude_pzs8sxrjxfjjc"),
+				filepath.Join(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude"))
+		}
+		return directories, nil
+	case "darwin":
+		return []string{filepath.Join(home, "Library", "Application Support", "Claude")}, nil
+	case "linux":
+		return []string{filepath.Join(home, ".config", "Claude")}, nil
+	}
+	return nil, fmt.Errorf("pass the actual Claude Desktop --config path on this platform")
+}
+
+func detectMCPClients() ([]string, error) {
+	_, _, platform, err := mcpLaunchInfo()
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	found := []string{}
+	claude := envOr("CLAUDE_CONFIG_DIR", home)
+	if _, err := os.Stat(filepath.Join(claude, ".claude.json")); err == nil || isDirectory(filepath.Join(home, ".claude")) {
+		found = append(found, "claude-code")
+	}
+	if directories, err := claudeDesktopDirs(platform, home); err == nil {
+		for _, directory := range directories {
+			if isDirectory(directory) {
+				found = append(found, "claude-desktop")
+				break
+			}
+		}
+	}
+	for _, app := range []struct{ name, directory string }{
+		{"cursor", filepath.Join(home, ".cursor")},
+		{"codex", envOr("CODEX_HOME", filepath.Join(home, ".codex"))},
+		{"copilot", envOr("COPILOT_HOME", filepath.Join(home, ".copilot"))},
+	} {
+		if isDirectory(app.directory) {
+			found = append(found, app.name)
+		}
+	}
+	return found, nil
+}
+
+func envOr(name, fallback string) string {
+	if value := managementEnv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func openCodeProjectConfig(root string) (string, error) {
@@ -190,7 +360,7 @@ func openCodeProjectConfig(root string) (string, error) {
 // installMCPConfig serializes our installers with an exclusive lock, validates
 // existing settings and keeps an exact private backup before atomic replacement.
 // Codex settings are appended so comments and all existing TOML remain intact.
-func installMCPConfig(path, key string, entry map[string]interface{}, isTOML bool) (backup string, changed bool, err error) {
+func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, replace bool) (backup string, changed bool, err error) {
 	if err = nodebridge.MkdirAll(nodebridge.Dir(path), 0700); err != nil {
 		return "", false, err
 	}
@@ -200,7 +370,7 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML boo
 		return "", false, fmt.Errorf("configuration is locked by another setup; retry after it completes")
 	}
 	defer func() { _ = lock.Close(); _ = os.Remove(lockPath) }()
-	original, readErr := utils.ReadBounded(path, 4<<20)
+	original, readErr := utils.ReadBounded(path, maxMCPConfig)
 	exists := readErr == nil
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return "", false, fmt.Errorf("client configuration is not a readable regular file")
@@ -266,7 +436,9 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML boo
 		if bytes.Equal(before, after) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("a different mcpsense entry already exists; review it before replacing it. Use mcp config to see the proposed entry")
+		if !replace {
+			return "", false, fmt.Errorf("a different mcpsense entry already exists and was preserved; rerun with --replace to update it, or use mcp config to see the proposed entry")
+		}
 	}
 	var data []byte
 	if isTOML {
@@ -274,7 +446,11 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML boo
 		if encodeErr != nil {
 			return "", false, encodeErr
 		}
-		data = append(append([]byte{}, original...), []byte("\n[mcp_servers.mcpsense]\n")...)
+		kept := original
+		if _, ok := servers["mcpsense"]; ok {
+			kept = codexEntry.ReplaceAllLiteral(original, nil)
+		}
+		data = append(append([]byte{}, kept...), []byte("\n[mcp_servers.mcpsense]\n")...)
 		data = append(data, addition...)
 		var verified map[string]interface{}
 		if toml.Unmarshal(data, &verified) != nil {
@@ -312,7 +488,7 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML boo
 		return "", false, err
 	}
 	if exists {
-		current, currentErr := utils.ReadBounded(path, 4<<20)
+		current, currentErr := utils.ReadBounded(path, maxMCPConfig)
 		if currentErr != nil || !bytes.Equal(original, current) {
 			return "", false, fmt.Errorf("client settings changed during setup; retry with the current file")
 		}

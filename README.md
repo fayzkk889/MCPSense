@@ -53,7 +53,16 @@ This creates a synthetic example manifest and refuses to overwrite an existing `
 
 Check installation with `mcpsense version` and `mcpsense --help`. `mcpsense version --check` contacts only GitHub/npm for published-version metadata and prints both versions, channel disagreement, and update commands. It never installs automatically. Version 0.4.5 adds the interactive notices described above. Offline scans do not perform version lookups. An installed development preview can be newer than the published stable release.
 
-### Use MCPSense from your assistant (0.5.0+)
+### Use MCPSense from your assistant
+
+From the project you want to inspect, with MCPSense 0.5.2 or newer:
+
+```sh
+npm install -g mcpsense@latest
+mcpsense mcp install
+```
+
+This connects Claude Code, Claude Desktop, Cursor, Codex and Copilot when they are installed, and keeps your existing servers. Start a new session (fully quit and reopen Claude Desktop), then ask for `mcpsense_status`.
 
 For desktop VS Code, [open the project-scoped setup](https://mcpsense.site/docs/#vscode) to review the server configuration in the editor.
 

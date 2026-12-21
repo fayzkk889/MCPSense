@@ -112,6 +112,8 @@ jobs:
       - run: node scripts/release-verify.mjs --npm
       - name: Install actual tarball offline without Go or archive tools
         run: node scripts/npm-wasm-smoke.cjs
+      - name: New user installs and connects every supported app
+        run: node scripts/onboarding-acceptance.cjs
       - name: Normal global installation resolves an older Go command
         run: node scripts/update-install-acceptance.cjs
       - name: Native-equivalent product journeys through npm entrypoint

@@ -36,6 +36,11 @@ func mcpCmd() *cobra.Command {
 		Use: "serve", Short: "Serve MCP tools over stdin/stdout; offline and read-only by default",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Claude Code names the opened project here; its working directory is
+			// not reliable across the terminal and desktop apps.
+			if project := managementEnv("CLAUDE_PROJECT_DIR"); project != "" && !cmd.Flags().Changed("root") {
+				policy.Root = project
+			}
 			root, err := nodebridge.Abs(policy.Root)
 			if err != nil {
 				return err
@@ -64,7 +69,7 @@ func mcpCmd() *cobra.Command {
 			return server.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
-	serve.Flags().StringVar(&policy.Root, "root", ".", "Only inspect inputs within this explicitly approved directory")
+	serve.Flags().StringVar(&policy.Root, "root", ".", "Only inspect inputs within this approved directory; defaults to the project Claude Code opened, then the working directory")
 	serve.Flags().BoolVar(&policy.Network, "allow-network", false, "Permit tool-requested live discovery and OSV advisory lookups")
 	serve.Flags().BoolVar(&policy.Exec, "allow-exec", false, "Permit tool-requested local server execution; executed programs have this user's OS privileges")
 	serve.Flags().BoolVar(&policy.Private, "allow-private-network", false, "Permit tool-requested private/loopback endpoints under the existing scanner policy")
