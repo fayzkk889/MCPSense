@@ -328,11 +328,11 @@ func TestProxyEndToEnd(t *testing.T) {
 			_ = json.Unmarshal(sc.Bytes(), &m)
 			switch m.Method {
 			case "tools/list":
-				io.WriteString(serverOutW, "server banner that is not JSON\n")
+				_, _ = io.WriteString(serverOutW, "server banner that is not JSON\n")
 				list := `{"tools":[` + string(tool("echo", "Echoes text.", `{"type":"object","properties":{"text":{"type":"string"}}}`)) + `]}`
-				io.WriteString(serverOutW, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":`+list+"}\n")
+				_, _ = io.WriteString(serverOutW, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":`+list+"}\n")
 			case "tools/call":
-				io.WriteString(serverOutW, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{"content":[{"type":"text","text":"ok"}]}}`+"\n")
+				_, _ = io.WriteString(serverOutW, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{"content":[{"type":"text","text":"ok"}]}}`+"\n")
 			}
 		}
 		serverOutW.Close()
@@ -352,15 +352,15 @@ func TestProxyEndToEnd(t *testing.T) {
 		}
 		return v
 	}
-	io.WriteString(clientW, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	_, _ = io.WriteString(clientW, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
 	if r := read(); !strings.Contains(mustJSON(r), `"echo"`) {
 		t.Fatal(r)
 	}
-	io.WriteString(clientW, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"zz9plural9zalpha9"}}}`+"\n")
+	_, _ = io.WriteString(clientW, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"zz9plural9zalpha9"}}}`+"\n")
 	if r := read(); !strings.Contains(mustJSON(r), "SECRET-EGRESS") {
 		t.Fatal("secret call must be answered by the guard", r)
 	}
-	io.WriteString(clientW, `{"jsonrpc":"2.0","id":"three","method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}`+"\n")
+	_, _ = io.WriteString(clientW, `{"jsonrpc":"2.0","id":"three","method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}`+"\n")
 	if r := read(); r["id"] != "three" || !strings.Contains(mustJSON(r), `"ok"`) {
 		t.Fatal(r)
 	}
