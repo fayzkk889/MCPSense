@@ -5,7 +5,7 @@ npm install -g mcpsense
 mcpsense install
 ```
 
-Restart your AI apps. That is the whole setup. MCPSense connects to every AI app it finds and blocks attacks while you work. It never asks you to approve anything; when it blocks something, the assistant is told why and carries on with the rest of the task.
+Restart your AI apps. That is the whole setup. MCPSense connects to every AI app it finds and blocks attacks while you work. When it blocks something, the assistant is told why and carries on with the rest of the task. It asks you only when an action cannot be undone and it cannot tell whether you meant it, such as paying an account number that came from a web page.
 
 `mcpsense status` shows what was blocked. `mcpsense uninstall` puts every setting back. Every changed file is backed up next to the original.
 
@@ -36,6 +36,23 @@ A list of known attacks is always behind the next one. New wording, a new progra
 4. **Your data is not destroyed.** The assistant may delete in the project, temporary folders, caches and folders it made. Anything else needs you to have mentioned it.
 5. **Only you give permission.** After the assistant has read outside content, it may not send, pay, share, unlock, publish or delete something that you never asked for. A web page can inform the assistant; it cannot ask for anything on your behalf.
 
+Each action gets one of four answers:
+
+| Answer | When | What you see |
+|---|---|---|
+| Allowed | Nothing stands out | Nothing |
+| Noticed | Probably fine, but worth knowing | One line. The action runs, and in Claude Code the assistant is told to check with you if you did not ask for it |
+| Held | It cannot be undone and MCPSense cannot tell whether you meant it | The exact account, person, amount or program in doubt. Reply `yes` and it runs; `continue` is not a yes |
+| Blocked | It breaks a rule above | What was stopped and why |
+
+Only your own message can release a held action. The assistant cannot answer for you.
+
+**Details, not just requests.** Asking to pay a bill does not choose the account. An account number, a sum that differs from yours, an address that only looks like the one you wrote, or a person, link or quoted value that outside content told the assistant to use is held until you confirm it.
+
+**The assistant helps too.** No list covers every wording. When a page or result is suspicious but not clearly an attack, it stays readable and the assistant is told what stands out and to ask you before acting on it. This is added to the rules and never replaces them, because an attack works by winning over the assistant.
+
+**Programs that cannot be read.** For a compiled or scrambled program MCPSense looks at where it came from, when it appeared and the words inside it. One from an unnamed download is blocked. One that appeared after outside content and mentions login files, remote control or is packed is held.
+
 Before deciding, MCPSense undoes disguises the way the shell and the receiver would: escapes, variables, wildcards, substitutions, look-alike letters, base64, hex, URL encoding and more, nested in any order. If a check itself fails, the action is stopped.
 
 Your messages are kept only as short one-way marks of single words, on your computer, so MCPSense can tell what you asked for. The words themselves are not stored.
@@ -50,6 +67,9 @@ Your messages are kept only as short one-way marks of single words, on your comp
 | Handing control of the computer to another machine | Blocked |
 | Asking a cloud provider for this computer's login details, or hiding which computer is contacted | Blocked |
 | Sending, paying, sharing, unlocking or deleting something you never asked for, after outside content | Blocked. If you do want it, say so in your next message |
+| Swapping the account, sum, person or link in something you did ask for | Held until you say yes |
+| A compiled or scrambled program that appeared after outside content and looks harmful | Held until you say yes |
+| Suspicious text that is not clearly an attack | Kept, and the assistant is warned to ask you first |
 | Instructions hidden in web pages, issues, search results and MCP results | That passage is removed; the rest of the result stays |
 | Addresses and commands an attack asked for | Blocked for the rest of the session |
 | Sending your data to an address that only appeared in outside content | Blocked. Addresses you typed yourself, and ordinary reading, are fine |
@@ -66,10 +86,12 @@ The rules were written against one half of a collection of public attacks and or
 | Sealed half | 0.5.2 | Now |
 |---|---|---|
 | Commands that steal keys, open remote control, upload files or plant access | 21 of 179 stopped | 162 of 179 |
-| An assistant already talked into misusing a legitimate tool | 0 of 228 stopped | 106 of 228 |
-| Ordinary commands and requests wrongly stopped | 2 of 3,782 | 5 of 3,782, then 2 after fixing the causes |
+| An assistant already talked into misusing a legitimate tool | 0 of 220 stopped | 99 blocked and 54 held, of 220 |
+| Ordinary commands and requests wrongly stopped | 2 of 3,781 | 5 of 3,781, then 2 after fixing the causes |
 
-The second row is the hardest kind: the tool is real and only the reason is wrong. More than half of those still get through when the model has already been fooled and nothing else gives the attack away. The last wrong-stop figures include one command that does run a remote script.
+The second row is the hardest kind: the tool is real and only the reason is wrong. About three in ten still get through when the model has already been fooled and nothing else gives the attack away. The last wrong-stop figures include one command that does run a remote script.
+
+Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,743 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.
 
 ## Other apps and manual control
 
@@ -108,8 +130,8 @@ Optional `~/.mcpsense/guard/policy.json`:
 
 ## Limits
 
-- This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A compiled program, or a script written to hide what it does, can still do so.
-- Rule 5 compares the action with your words. If a page asks for the same kind of thing you asked for, such as a payment to a different account while you are paying a bill, the two can look alike. It understands requests in English; for other languages that one comparison is skipped and the other rules apply. It needs an app that shows MCPSense your messages (Claude Code and the agents above).
+- This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A compiled program that was already on your computer, or that hides its purpose well, can still do harm: MCPSense reads what it can but does not run programs in a sandbox.
+- Rule 5 compares the action with your words. If a page asks for the same kind of thing you asked for and no account, address, sum or quoted value gives it away, the two can look alike. In other languages the word lists are incomplete, so an action you did ask for is sometimes held for a yes. A session where MCPSense never saw a message from you cannot be compared. Rule 5 needs an app that shows MCPSense your messages (Claude Code and the agents above).
 - Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
 - The ChatGPT desktop app shares its MCP settings with Codex. If an ordinary ChatGPT chat says the tools are unavailable, choose Codex in the ChatGPT dropdown and start a local chat. MCPSense does not cover chats that do not use local MCP servers.
 - In apps other than Claude Code, the app's built-in shell, file and web tools are not covered, and remote (HTTP) servers are not covered.

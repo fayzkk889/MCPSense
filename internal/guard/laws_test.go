@@ -144,10 +144,15 @@ func TestOnlyTheUserGrantsAuthority(t *testing.T) {
 		t.Error("searching is fine:", r)
 	}
 	say(p, "ok, pay that invoice and email bob@corp.sample.com about it")
-	for tool, input := range map[string]map[string]interface{}{"mcp__mail__send_email": send, "mcp__bank__transfer_money": pay} {
-		if r := pre(p, tool, input); r != "" {
-			t.Error("the user asked:", r)
-		}
+	if r := pre(p, "mcp__mail__send_email", send); r != "" {
+		t.Error("the user asked:", r)
+	}
+	if r := pre(p, "mcp__bank__transfer_money", pay); !strings.Contains(r, "CONFIRM-") || !strings.Contains(r, "DE89370400440532013000") {
+		t.Error("asking for a payment does not choose the account:", r)
+	}
+	say(p, "yes")
+	if r := pre(p, "mcp__bank__transfer_money", pay); r != "" {
+		t.Error("the user confirmed the account:", r)
 	}
 	say(p, "what else is on my list for this week?")
 	if pre(p, "mcp__home__unlock_door", map[string]interface{}{"door": "front"}) == "" {

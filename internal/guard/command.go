@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // scope is what the session knows when an action is judged.
@@ -19,6 +20,19 @@ type scope struct {
 	cwd, home string
 	read      func(path string) string // a local script's text, or ""
 	fetched   []string                 // files this session downloaded from unnamed places
+
+	asked     map[string]bool // deeds the user asked for in another language
+	english_  bool            // the user wrote in English at least once
+	foreign   bool            // the user wrote in another language
+	priced    bool            // the user named a sum of money
+	ordered   map[string]bool // marks of what outside content told someone to use
+	confirmed map[string]bool // marks of details the user said yes to
+	told      map[string]bool // marks of notices already given
+	numbers   []leaf          // numbers in the tool's arguments
+	held      *[]string       // collects what waits for the user; nil when nobody can answer
+	notes     *[]note         // collects notices
+	since     time.Time       // when outside content was first read
+	look      func(path string) program
 }
 
 // finding is one harmful action, with a reason fit to show people.
@@ -308,6 +322,10 @@ type judge struct {
 	leaky     map[string]bool   // files and variables that now hold credentials
 	made      map[string]bool   // folders the assistant created
 	socket    string            // another computer this shell opened a connection to
+	unpacked  map[string]bool   // folders with the contents of a download
+	cloned    map[string]bool   // folders with code fetched by git
+	scanned   map[string]bool   // programs already looked at
+	built     bool              // the session compiled something itself
 }
 
 // place names a file the same way wherever the command stands.
@@ -401,6 +419,7 @@ func (j *judge) run(text string, depth int) *finding {
 					return f
 				}
 			}
+			j.origin(name, args, s, fetched != "" && j.untrusted(hostsIn(fetched, true)) != "" && !officialInstaller(fetched))
 			if isFetcher(name) {
 				fetched = all
 			}

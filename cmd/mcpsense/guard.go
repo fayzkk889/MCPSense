@@ -17,7 +17,7 @@ func guardCmd() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "guard",
 		Short: "Advanced controls for the protection that mcpsense install turns on",
-		Long: `mcpsense install already protects your AI apps and never asks. These commands are
+		Long: `mcpsense install already protects your AI apps. These commands are
 for other apps, troubleshooting, and teams that want manual approvals
 (--mode balanced or strict).`,
 	}

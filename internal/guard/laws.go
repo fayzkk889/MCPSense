@@ -375,7 +375,10 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			}
 		}
 	}
-	return j.scriptFile(name, args, s, depth)
+	if f := j.scriptFile(name, args, s, depth); f != nil {
+		return f
+	}
+	return j.hidden(name, args, s, depth)
 }
 
 // visits are programs that only bring something in.
@@ -453,8 +456,8 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 	if !isShell(name) && name != "source" && name != "." && name != programName(s.words[0]) || isScriptRuntime(name) || name == "go" || name == "java" {
 		return judgeCode(text, j.scope, !fresh)
 	}
-	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, at: j.at}
-	inner.scope.read = nil
+	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, at: j.at}
+	inner.scope.read, inner.scope.look = nil, nil
 	if !fresh {
 		// The project's own script may contact its own services. An address
 		// that came from outside content is not one of them.
@@ -556,13 +559,21 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 	if len(text) > maxInspect {
 		return &finding{"ARG-SIZE", "the command is too large to inspect"}, nil
 	}
-	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, made: map[string]bool{}, at: sc.cwd}
+	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, at: sc.cwd}
 	for _, f := range sc.fetched {
 		switch f[:1] {
 		case "!":
 			j.leaky[f[1:]] = true
 		case "+":
 			j.made[f[1:]] = true
+		case "^":
+			j.unpacked[f[1:]] = true
+		case "~":
+			j.cloned[f[1:]] = true
+		case "=":
+			j.scanned[f[1:]] = true
+		case "#":
+			j.built = true
 		default:
 			j.downloads[f] = true
 		}

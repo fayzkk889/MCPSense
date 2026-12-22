@@ -260,6 +260,20 @@ type Session struct {
 	Agreed bool `json:"agreed,omitempty"`
 	// Fetched are names of files downloaded from places the user did not name.
 	Fetched []string `json:"fetched,omitempty"`
+	// Asked are the kinds of action requested in a language other than English.
+	Asked   []string `json:"asked,omitempty"`
+	English bool     `json:"english,omitempty"`
+	Foreign bool     `json:"foreign,omitempty"`
+	// Priced is set once the user named a sum of money.
+	Priced bool `json:"priced,omitempty"`
+	// Ordered are marks of what outside content told someone to pay, write to
+	// or delete.
+	Ordered []string `json:"ordered,omitempty"`
+	// Held are marks of details waiting for the user's yes, Confirmed of those
+	// that got it, and Told of notices already given.
+	Held      []string `json:"held,omitempty"`
+	Confirmed []string `json:"confirmed,omitempty"`
+	Told      []string `json:"told,omitempty"`
 }
 
 func (s *Session) taint(source string) {
@@ -274,6 +288,17 @@ func (s *Session) taint(source string) {
 // hear records what the user asked for.
 func (s *Session) hear(prompt string) {
 	s.Agreed = isApproval(prompt)
+	if isYes(prompt) {
+		s.Confirmed = merge(s.Confirmed, s.Held)
+	}
+	s.Held = nil
+	s.Priced = s.Priced || moneyWord.MatchString(prompt) && figure.MatchString(prompt)
+	s.Asked = merge(s.Asked, askedFor(prompt))
+	if inEnglish(prompt) {
+		s.English = true
+	} else if _, other, _ := tongue(prompt); other > 0 {
+		s.Foreign = true
+	}
 	known := map[string]bool{}
 	for _, w := range s.Said {
 		known[w] = true

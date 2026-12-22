@@ -100,10 +100,20 @@ func (p *Protector) AnswerApp(app string, payload []byte) []byte {
 	}{}); json.Unmarshal(field(fields, "mcp_context"), &context) == nil {
 		server = context.Server
 	}
+	var noticed []byte
 	for _, h := range e.hooks(app, server) {
-		if out := p.Handle(h); len(out) > 0 {
-			return render(app, h, out)
+		out := p.Handle(h)
+		if len(out) == 0 {
+			continue
 		}
+		if h.Event == "PreToolUse" && !stops(out) { // a later part may still be stopped
+			noticed = renderNotice(app, out)
+			continue
+		}
+		return render(app, h, out)
+	}
+	if noticed != nil {
+		return noticed
 	}
 	return quiet(app, e.Event)
 }
@@ -257,6 +267,22 @@ func quiet(app, event string) []byte {
 	return []byte("{}")
 }
 
+func stops(out map[string]interface{}) bool {
+	specific, _ := out["hookSpecificOutput"].(map[string]interface{})
+	return specific["permissionDecision"] != nil
+}
+
+// renderNotice lets the action run and mentions what was noticed, in the
+// apps that have a place for it. The record on disk has it either way.
+func renderNotice(app string, out map[string]interface{}) []byte {
+	message, _ := out["systemMessage"].(string)
+	switch app {
+	case "codex", "gemini", "qwen":
+		return []byte(encode(map[string]interface{}{"systemMessage": message}))
+	}
+	return quiet(app, "PreToolUse")
+}
+
 // render says the engine's decision in the agent's own words.
 func render(app string, h Hook, out map[string]interface{}) []byte {
 	specific, _ := out["hookSpecificOutput"].(map[string]interface{})
@@ -320,6 +346,8 @@ func render(app string, h Hook, out map[string]interface{}) []byte {
 			} else {
 				answer["updated_mcp_tool_output"] = map[string]interface{}{"content": []interface{}{map[string]interface{}{"type": "text", "text": plain}}}
 			}
+			answer["additional_context"] = note
+		} else if note != "" && !replaces {
 			answer["additional_context"] = note
 		} else if note != "" {
 			// Cursor cannot replace the output of its own tools. The warning

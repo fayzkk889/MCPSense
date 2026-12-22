@@ -16,6 +16,9 @@ import (
 const (
 	Allow = "allow"
 	Deny  = "deny"
+	// Held waits for the user's own yes; Notice ran and was mentioned.
+	Held   = "held"
+	Notice = "notice"
 	// WouldBlock is recorded in observe mode where nothing is blocked.
 	WouldBlock = "would-block"
 )

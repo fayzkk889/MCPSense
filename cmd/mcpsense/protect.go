@@ -116,8 +116,11 @@ func sharedStatus() string {
 		parts = append(parts, "Not protected: "+strings.Join(open, ", ")+". Run mcpsense install to protect them.")
 	}
 	records, _ := store.RecentAudit(400)
-	blocked, latest := 0, time.Time{}
+	blocked, held, latest := 0, 0, time.Time{}
 	for _, r := range records {
+		if r.Verdict == guard.Held && time.Since(r.Time) < 24*time.Hour {
+			held++
+		}
 		if r.Verdict == guard.Deny && time.Since(r.Time) < 24*time.Hour {
 			blocked++
 			if r.Time.After(latest) {
@@ -129,6 +132,9 @@ func sharedStatus() string {
 		parts = append(parts, "Nothing was blocked in the last 24 hours.")
 	} else {
 		parts = append(parts, fmt.Sprintf("Blocked in the last 24 hours: %d, latest at %s.", blocked, latest.Local().Format("15:04")))
+	}
+	if held > 0 {
+		parts = append(parts, fmt.Sprintf("Held for your answer in the last 24 hours: %d.", held))
 	}
 	return strings.Join(append(parts, "Another MCPSense connection does the checking; this one answers questions and scans."), " ")
 }

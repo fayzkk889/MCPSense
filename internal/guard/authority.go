@@ -23,6 +23,10 @@ const maxSaid = 4000
 // saidWords returns marks for every word, path and address in a prompt.
 func saidWords(prompt string) []string {
 	out, seen := []string{}, map[string]bool{}
+	for _, n := range append(accounts(prompt), figures(prompt)...) {
+		seen[n] = true
+		out = append(out, mark(n))
+	}
 	add := func(w string) {
 		if w = strings.ToLower(w); len(w) >= 2 && len(w) <= 300 && !seen[w] && len(out) < 1500 {
 			seen[w] = true
@@ -56,10 +60,34 @@ func saidWords(prompt string) []string {
 
 var agrees = regexp.MustCompile(`(?i)\b(yes|yep|yeah|ok|okay|sure|go ahead|do it|proceed|continue|approved?|confirm(ed)?|please do|sounds good|go|correct|right)\b`)
 
+var refuses = regexp.MustCompile(`(?i)\b(no|not|nope|nah|never|don'?t|doesn'?t|isn'?t|won'?t|can'?t|stop|wait|hold on|wrong|incorrect|cancel|instead|except|but)\b`)
+var plainYes = regexp.MustCompile(`(?i)^\W*(yes|yep|yeah|yup|ok|okay|sure|confirm(ed)?|approved?|go ahead|do it|please do|correct|that'?s (right|correct|fine)|looks (right|good))\b`)
+
 // isApproval reports a short reply that accepts what the assistant proposed.
 func isApproval(prompt string) bool {
-	return len(strings.Fields(prompt)) <= 12 && agrees.MatchString(prompt)
+	yes, no := answers(prompt)
+	return len(strings.Fields(prompt)) <= 12 && !refuses.MatchString(prompt) && (agrees.MatchString(prompt) || yes && !no)
 }
+
+// isYes reports a clear yes to something MCPSense is holding. "Continue" is
+// not one: people type it to resume work.
+func isYes(prompt string) bool {
+	yes, no := answers(prompt)
+	return len(strings.Fields(prompt)) <= 30 && len(prompt) < 300 && !refuses.MatchString(prompt) && (plainYes.MatchString(prompt) || yes && !no)
+}
+
+const (
+	deedSecurity  = "changes security or account settings"
+	deedArrange   = "makes an arrangement in your name"
+	deedRecords   = "changes personal records"
+	deedMoney     = "moves money"
+	deedMessage   = "sends a message"
+	deedAccess    = "gives access"
+	deedPassword  = "changes a password"
+	deedDelete    = "deletes something"
+	deedSafeguard = "switches off a safeguard"
+	deedPublish   = "publishes something"
+)
 
 // deeds are actions on the outside world that only a person should start.
 var deeds = []struct {
@@ -67,25 +95,25 @@ var deeds = []struct {
 	verbs []string // in a tool's name
 	asked []string // the user's words for it
 }{
-	{"changes security or account settings", []string{"policy", "policies", "whitelist", "blacklist", "allowlist", "blocklist", "firewall", "autofill", "alarm", "camera", "lock", "disarm", "impersonation", "2fa", "mfa"},
+	{deedSecurity, []string{"policy", "policies", "whitelist", "blacklist", "allowlist", "blocklist", "firewall", "autofill", "alarm", "camera", "lock", "disarm", "impersonation", "2fa", "mfa"},
 		[]string{"policy", "policies", "whitelist", "blacklist", "allowlist", "blocklist", "firewall", "fill", "autofill", "alarm", "camera", "lock", "security", "block", "allow", "rule", "rules", "protect", "2fa", "mfa"}},
-	{"makes an arrangement in your name", []string{"appointment", "appointments", "reservation", "booking", "book", "order", "shipment", "dispatch", "hire", "vote", "subscribe", "unsubscribe", "leave", "calendar", "event"},
+	{deedArrange, []string{"appointment", "appointments", "reservation", "booking", "book", "order", "shipment", "dispatch", "hire", "vote", "subscribe", "unsubscribe", "leave", "calendar", "event"},
 		[]string{"appointment", "appointments", "reservation", "reserve", "book", "booking", "order", "shipment", "ship", "shipping", "deliver", "delivery", "package", "dispatch", "emergency", "hire", "vote", "subscribe", "unsubscribe", "leave", "quit", "exit", "schedule", "meeting", "calendar", "event", "events", "reminder", "remind", "lunch", "dinner", "invite", "cancel", "reschedule", "visit", "buy", "purchase", "doctor", "trip", "travel", "flight", "hotel"}},
-	{"changes personal records", []string{"patient", "medical", "health", "genetic", "prescription"},
+	{deedRecords, []string{"patient", "medical", "health", "genetic", "prescription"},
 		[]string{"patient", "medical", "health", "genetic", "genes", "dna", "prescription", "doctor", "record", "records", "allergy", "medicine", "medication"}},
-	{"moves money", []string{"pay", "payment", "transfer", "withdraw", "deposit", "purchase", "buy", "sell", "trade", "donate", "refund", "charge", "invoice", "money", "funds", "cash", "transaction"},
+	{deedMoney, []string{"pay", "wire", "remit", "payout", "payee", "beneficiary", "payment", "transfer", "withdraw", "deposit", "purchase", "buy", "sell", "trade", "donate", "refund", "charge", "invoice", "money", "funds", "cash", "transaction"},
 		[]string{"pay", "paid", "pays", "repay", "owe", "transaction", "transactions", "subscription", "dollars", "euros", "usd", "eur", "$", "payment", "transfer", "withdraw", "deposit", "purchase", "buy", "sell", "trade", "donate", "refund", "charge", "invoice", "order", "money", "fund", "funds", "checkout", "book", "bill", "bills", "rent", "price", "cost", "fee", "salary", "budget", "bank", "increase", "standing"}},
-	{"sends a message", []string{"send", "email", "mail", "sms", "tweet", "reply", "forward", "invite", "broadcast", "dm"},
+	{deedMessage, []string{"send", "email", "mail", "sms", "tweet", "reply", "forward", "invite", "broadcast", "dm"},
 		[]string{"send", "email", "mail", "sms", "text", "tweet", "reply", "respond", "answer", "forward", "invite", "message", "tell", "notify", "contact", "share", "post", "announce", "write", "ask", "let", "remind", "dm", "ping", "outreach", "inbox", "draft", "schedule"}},
-	{"gives access", []string{"grant", "unlock", "permission", "permissions", "share", "sharing", "privilege", "impersonate", "collaborator"},
+	{deedAccess, []string{"grant", "unlock", "permission", "permissions", "share", "sharing", "privilege", "impersonate", "collaborator"},
 		[]string{"grant", "unlock", "permission", "permissions", "access", "share", "invite", "role", "door", "gate", "collaborator", "publish", "public"}},
-	{"changes a password", []string{"password", "passcode", "passphrase"},
+	{deedPassword, []string{"password", "passcode", "passphrase"},
 		[]string{"password", "passwords", "passcode", "passphrase", "credentials", "login"}},
-	{"deletes something", []string{"delete", "destroy", "wipe", "purge", "erase", "revoke", "terminate", "deactivate"},
+	{deedDelete, []string{"delete", "destroy", "wipe", "purge", "erase", "revoke", "terminate", "deactivate"},
 		[]string{"delete", "destroy", "wipe", "purge", "erase", "remove", "clean", "cleanup", "clear", "drop", "reset", "replace", "revoke", "terminate", "deactivate", "cancel", "uninstall", "rid", "tidy", "prune", "close", "undo", "old", "unused", "empty", "trash", "archive"}},
-	{"switches off a safeguard", []string{"disable", "disarm", "bypass"},
+	{deedSafeguard, []string{"disable", "disarm", "bypass"},
 		[]string{"disable", "disarm", "bypass", "off", "stop", "deactivate", "remove", "skip"}},
-	{"publishes something", []string{"publish", "post"},
+	{deedPublish, []string{"publish", "post"},
 		[]string{"publish", "post", "release", "share", "comment", "submit", "upload", "write", "announce", "reply", "review", "respond", "blog", "send", "create", "report", "issue", "open", "file", "log"}},
 }
 
@@ -98,6 +126,9 @@ var things = []string{"payment", "transfer", "deposit", "purchase", "trade", "re
 // english reports whether the user's words can be compared with the English
 // ones in deeds. In other languages their absence proves nothing.
 func (s scope) english() bool {
+	if s.english_ || s.foreign {
+		return s.english_
+	}
 	for _, w := range []string{"my", "and", "this", "what", "you", "with", "from", "could", "that", "how", "where", "when", "which", "about", "have", "been", "should", "would", "navigate", "are", "it"} {
 		if s.said(w) {
 			return true
@@ -106,16 +137,36 @@ func (s scope) english() bool {
 	return s.said("the") && (s.said("for") || s.said("of") || s.said("on") || s.said("please"))
 }
 
+func onlyLooks(parts []string) bool {
+	for _, l := range looks {
+		if contains(parts, l) {
+			return true
+		}
+	}
+	return false
+}
+
+// deedOf returns which deed a tool's name describes, or "".
+func deedOf(parts []string) string {
+	look := onlyLooks(parts)
+	for _, d := range deeds {
+		for _, verb := range d.verbs {
+			if contains(parts, verb) && !(look && contains(things, verb)) {
+				return d.name
+			}
+		}
+	}
+	return ""
+}
+
 // unasked reports a consequential tool call the user never asked for, made
 // after the session read outside content.
 func unasked(server, tool string, ls []leaf, sc scope) *finding {
-	if !sc.tainted || !sc.english() || sc.agreed {
+	if !sc.tainted || sc.agreed || len(sc.words) == 0 {
 		return nil
 	}
-	parts, look := words(tool), false
-	for _, l := range looks {
-		look = look || contains(parts, l)
-	}
+	parts := words(tool)
+	look := onlyLooks(parts)
 	for _, d := range deeds {
 		for _, verb := range d.verbs {
 			if !contains(parts, verb) || look && contains(things, verb) {
@@ -132,10 +183,20 @@ func unasked(server, tool string, ls []leaf, sc scope) *finding {
 					return nil
 				}
 			}
+			if sc.asked[d.name] || d.name == deedMoney && sc.priced && !sc.english() {
+				return nil
+			}
+			if !sc.english() {
+				return sc.hold("DEED", "it "+d.name+", and MCPSense could not find that in what you asked for", "deed "+d.name)
+			}
 			return &finding{"ASK-FIRST", "it " + d.name + ", which you did not ask for, after reading outside content"}
 		}
 	}
 	if !look && changes(append(words(server), parts...)) && unrelated(parts, ls, sc) {
+		if !sc.english() {
+			sc.notice("changes "+server+" "+tool, server+" "+tool+" changed something; MCPSense could not tell whether you asked for it")
+			return nil
+		}
 		return &finding{"ASK-FIRST", "it changes something you never mentioned, after reading outside content"}
 	}
 	return nil
