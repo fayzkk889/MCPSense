@@ -116,6 +116,8 @@ jobs:
         run: node scripts/onboarding-acceptance.cjs
       - name: Guard blocks a hostile MCP server end to end
         run: node scripts/guard-acceptance.cjs
+      - name: Guard works in every supported app's settings
+        run: node scripts/guard-clients-acceptance.cjs
       - name: Normal global installation resolves an older Go command
         run: node scripts/update-install-acceptance.cjs
       - name: Native-equivalent product journeys through npm entrypoint

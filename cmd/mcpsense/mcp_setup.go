@@ -32,6 +32,7 @@ type mcpSetup struct {
 func mcpSetupCmd(install bool) *cobra.Command {
 	var setup mcpSetup
 	client := ""
+	protect := false
 	use, short := "config", "Print a client configuration for this exact installed CLI/MCP version"
 	if install {
 		use, short = "install", "Add MCPSense to your AI apps while preserving their existing MCP servers and settings"
@@ -63,8 +64,31 @@ func mcpSetupCmd(install bool) *cobra.Command {
 		if client == "" && setup.config != "" {
 			client = "generic"
 		}
+		finish := func(err error) error {
+			if err != nil {
+				return err
+			}
+			if !protect {
+				fmt.Fprintln(cmd.OutOrStdout(), "Block attacks from your other MCP servers while the AI works: mcpsense guard install (or add --guard here).")
+				return nil
+			}
+			g := guardSetupCmd(true)
+			g.SetOut(cmd.OutOrStdout())
+			args := []string{}
+			if client != "" && client != "generic" {
+				args = append(args, "--client", client)
+			}
+			if setup.config != "" {
+				args = append(args, "--config", setup.config)
+			}
+			if err := g.ParseFlags(args); err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "\n== MCPSense Guard")
+			return g.RunE(g, nil)
+		}
 		if client != "" {
-			return setup.install(cmd, client)
+			return finish(setup.install(cmd, client))
 		}
 		detected, err := detectMCPClients()
 		if err != nil {
@@ -86,7 +110,7 @@ func mcpSetupCmd(install bool) *cobra.Command {
 		if len(failed) > 0 {
 			return fmt.Errorf("setup did not complete for: %s", strings.Join(failed, ", "))
 		}
-		return nil
+		return finish(nil)
 	}}
 	clientHelp := mcpClients
 	if install {
@@ -96,6 +120,7 @@ func mcpSetupCmd(install bool) *cobra.Command {
 	command.Flags().StringVar(&setup.root, "root", ".", "Project directory the assistant is permitted to inspect; without it, Claude Code uses whichever project is open")
 	if install {
 		command.Flags().StringVar(&setup.config, "config", "", "Override the client's configuration file path")
+		command.Flags().BoolVar(&protect, "guard", false, "Also put your other stdio MCP servers behind the MCPSense Guard (backups kept)")
 		command.Flags().BoolVar(&setup.replace, "replace", false, "Replace an existing mcpsense entry, for example to change its project; a backup is kept")
 	}
 	command.Flags().BoolVar(&setup.network, "allow-network", false, "Grant optional live metadata and OSV advisory lookups")
