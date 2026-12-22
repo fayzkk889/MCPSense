@@ -254,6 +254,12 @@ type Session struct {
 	// SecretFiles are local files with credentials the assistant has read:
 	// paths only, never values.
 	SecretFiles []string `json:"secret_files,omitempty"`
+	// Said are one-way marks of the words the user wrote, never the words.
+	Said []string `json:"said,omitempty"`
+	// Agreed is set while the user's last message was a plain "yes".
+	Agreed bool `json:"agreed,omitempty"`
+	// Fetched are names of files downloaded from places the user did not name.
+	Fetched []string `json:"fetched,omitempty"`
 }
 
 func (s *Session) taint(source string) {
@@ -262,6 +268,23 @@ func (s *Session) taint(source string) {
 	}
 	if len(s.Sources) < 32 && !contains(s.Sources, source) {
 		s.Sources = append(s.Sources, source)
+	}
+}
+
+// hear records what the user asked for.
+func (s *Session) hear(prompt string) {
+	s.Agreed = isApproval(prompt)
+	known := map[string]bool{}
+	for _, w := range s.Said {
+		known[w] = true
+	}
+	for _, w := range saidWords(prompt) {
+		if !known[w] {
+			s.Said = append(s.Said, w)
+		}
+	}
+	if extra := len(s.Said) - maxSaid; extra > 0 {
+		s.Said = s.Said[extra:]
 	}
 }
 

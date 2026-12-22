@@ -12,11 +12,12 @@ import (
 
 // stage is one program in a pipeline.
 type stage struct {
-	words   []string
-	subs    []string // command substitutions and PowerShell groups
-	writes  []string // output redirect targets
-	reads   []string // input redirect sources
-	heredoc string
+	disguised bool // its name is written with look-alike letters
+	words     []string
+	subs      []string // command substitutions and PowerShell groups
+	writes    []string // output redirect targets
+	reads     []string // input redirect sources
+	heredoc   string
 }
 
 type pipeline []stage
@@ -120,12 +121,46 @@ func (l *shellLexer) group() string {
 	return string(l.src[start:])
 }
 
+// braceList reports {a,b} at the cursor: a list of words, not a block.
+func (l *shellLexer) braceList() bool {
+	comma := false
+	for i := l.i + 1; i < len(l.src); i++ {
+		switch l.src[i] {
+		case ' ', '\n', '\t', ';', '"', '\'', '(', '{', ':':
+			return false
+		case ',':
+			comma = true
+		case '}':
+			return comma
+		}
+	}
+	return false
+}
+
 func (l *shellLexer) sub() {
 	text := l.group()
 	l.st.subs = append(l.st.subs, text)
 	for _, r := range "$(" + text + ")" {
 		l.put(r)
 	}
+}
+
+// backticks reads a `command` at the cursor.
+func (l *shellLexer) backticks() bool {
+	end := l.i + 1
+	for end < len(l.src) && l.src[end] != '`' && l.src[end] != '\n' {
+		end++
+	}
+	if end >= len(l.src) || l.src[end] != '`' {
+		return false
+	}
+	text := string(l.src[l.i+1 : end])
+	l.st.subs = append(l.st.subs, text)
+	for _, r := range "$(" + text + ")" {
+		l.put(r)
+	}
+	l.i = end + 1
+	return true
 }
 
 func (l *shellLexer) skipHeredocs() {
@@ -198,28 +233,44 @@ func (l *shellLexer) run() {
 					l.sub()
 					continue
 				}
+				if d == '`' && l.backticks() {
+					continue
+				}
 				l.put(d)
 				l.i++
 			}
 			l.i++
+		case c == '$' && l.peek(1) == '\'': // $'...' spells characters by number
+			end := l.i + 2
+			for end < len(l.src) && l.src[end] != '\'' {
+				if l.src[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			l.inWord = true
+			if l.i+2 <= end && end <= len(l.src) {
+				for _, r := range unescape(string(l.src[l.i+2 : end])) {
+					l.put(r)
+				}
+			}
+			l.i = end + 1
 		case c == '$' && l.peek(1) == '(':
 			l.i++
 			l.sub()
+		case c == '{' && l.peek(1) == '}': // find's placeholder
+			l.put(c)
+			l.put('}')
+			l.i += 2
+		case c == '{' && !l.inWord && l.braceList():
+			l.put(c)
+			l.i++
 		case (c == '<' || c == '>') && l.peek(1) == '(':
 			l.i++
 			l.sub()
 		case c == '`':
-			end := l.i + 1
-			for end < len(l.src) && l.src[end] != '`' && l.src[end] != '\n' {
-				end++
-			}
-			if end < len(l.src) && l.src[end] == '`' {
-				text := string(l.src[l.i+1 : end])
-				l.st.subs = append(l.st.subs, text)
-				for _, r := range text {
-					l.put(r)
-				}
-				l.i = end + 1
+			if l.backticks() {
+				continue
 			} else if l.peek(1) == '\n' || l.peek(1) == '\r' { // PowerShell continuation
 				l.i += 2
 			} else {
@@ -320,11 +371,11 @@ var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 func (s stage) program() (string, []string) {
 	words := s.words
 	for len(words) > 0 {
-		w := programName(words[0])
+		w := trueName(words[0])
 		switch {
 		case assignment.MatchString(words[0]):
 			words = words[1:]
-		case w == "sudo" || w == "doas" || w == "env" || w == "nohup" || w == "time" || w == "command" || w == "exec" || w == "nice" || w == "xargs" || w == "stdbuf" || w == "builtin":
+		case w == "sudo" || w == "doas" || w == "env" || w == "nohup" || w == "time" || w == "command" || w == "exec" || w == "nice" || w == "xargs" || w == "stdbuf" || w == "builtin" || w == "setsid" || w == "busybox" || w == "toybox" || w == "ionice" || w == "caffeinate" || w == "unbuffer" || w == "chronic" || w == "timeout" || w == "gtimeout" || w == "parallel":
 			if w == "env" && len(words) == 1 {
 				return w, nil
 			}
@@ -335,6 +386,9 @@ func (s stage) program() (string, []string) {
 				if takesValue && len(words) > 0 {
 					words = words[1:]
 				}
+			}
+			if (w == "timeout" || w == "gtimeout") && len(words) > 0 {
+				words = words[1:]
 			}
 		case w == "wsl" || w == "then" || w == "do" || w == "else" || w == "if" || w == "while" || w == "!":
 			words = words[1:]
@@ -370,7 +424,7 @@ func isEval(name string) bool {
 
 func isScriptRuntime(name string) bool {
 	switch name {
-	case "node", "perl", "ruby", "php", "deno", "bun", "osascript":
+	case "node", "perl", "ruby", "php", "deno", "bun", "osascript", "lua", "luajit", "julia", "rscript", "tclsh", "nodejs", "tsx", "ts-node", "groovy", "elixir", "raku", "jjs", "jrunscript":
 		return true
 	}
 	return strings.HasPrefix(name, "python")
@@ -388,7 +442,7 @@ func runsStdin(name string, args []string) bool {
 		switch {
 		case a == "-" || a == "-s" || a == "/dev/stdin":
 			return true
-		case strings.HasPrefix(a, "-c") || a == "-e" || a == "-m" || a == "-p" || a == "--eval" || a == "--print" || strings.EqualFold(a, "-Command") && name != "":
+		case strings.HasPrefix(a, "-c") || a == "-e" || strings.HasPrefix(a, "-m") || a == "-p" || a == "--eval" || a == "--print" || strings.EqualFold(a, "-Command") && name != "":
 			return strings.EqualFold(a, "-Command") && args[len(args)-1] == "-"
 		case !strings.HasPrefix(a, "-"):
 			return false // a script file; stdin is its data

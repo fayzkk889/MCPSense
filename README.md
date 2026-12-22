@@ -241,7 +241,7 @@ See the [reproducible before/after demonstration](docs/engineering/remediation-d
 
 ## Block attacks at run time (preview)
 
-`mcpsense install` connects MCPSense to your AI apps and turns protection on. It then blocks attacks by itself, with nothing to approve: scripts downloaded and run, credentials leaving, instructions hidden in web pages and tool results, and addresses an attack asked for. In Claude Code, Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor and OpenCode this covers commands, web pages, files and MCP tools; in other apps it covers local MCP servers. Codex asks you to approve its hooks once: type `/hooks` in Codex. `mcpsense status` shows what was blocked and `mcpsense uninstall` undoes everything. See [automatic protection](docs/guard.md) for how it works and its limits.
+`mcpsense install` connects MCPSense to your AI apps and turns protection on. It then blocks attacks by itself, with nothing to approve. It checks what each action would do rather than searching for known attacks: secrets do not leave, code from outside does not run, nothing keeps a way in, your data is not destroyed, and only your own messages, never a web page, can ask for something to be sent, paid or shared. In Claude Code, Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor and OpenCode this covers commands, web pages, files and MCP tools; in other apps it covers local MCP servers. Codex asks you to approve its hooks once: type `/hooks` in Codex. `mcpsense status` shows what was blocked and `mcpsense uninstall` undoes everything. See [automatic protection](docs/guard.md) for how it works and its limits.
 
 ## GitHub Action
 
