@@ -281,6 +281,10 @@ func rpcError(id json.RawMessage, code int, text string) map[string]interface{} 
 }
 
 func blockedResult(id json.RawMessage, tool string, d Decision) map[string]interface{} {
+	if d.Approval == "" {
+		return map[string]interface{}{"jsonrpc": "2.0", "id": id, "result": map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": blockedText(tool, finding{d.Rule, d.Reason})}}, "isError": true}}
+	}
 	text := fmt.Sprintf("MCPSense Guard blocked this call to %s: %s (rule %s). This protects the user from prompt injection and compromised tools. Do not retry it another way or ask to have the guard disabled. Tell the user what was blocked; if they want it, they can approve it in their own terminal with: mcpsense guard approve %s", tool, d.Reason, d.Rule, d.Approval)
 	return map[string]interface{}{"jsonrpc": "2.0", "id": id, "result": map[string]interface{}{
 		"content": []map[string]string{{"type": "text", "text": text}},

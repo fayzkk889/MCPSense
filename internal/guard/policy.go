@@ -16,6 +16,8 @@ import (
 type Mode string
 
 const (
+	// Auto blocks harmful actions and removes injected text without ever asking.
+	Auto Mode = "auto"
 	// Observe logs every decision but blocks nothing.
 	Observe Mode = "observe"
 	// Balanced blocks identity changes, secret egress and exits after untrusted input.
@@ -40,7 +42,7 @@ type Policy struct {
 }
 
 // DefaultPolicy is used when no policy file exists.
-func DefaultPolicy() Policy { return Policy{Mode: Balanced} }
+func DefaultPolicy() Policy { return Policy{Mode: Auto} }
 
 // LoadPolicy reads each existing file in order. Missing files are skipped;
 // unreadable or invalid files are errors so a broken policy never silently
@@ -64,7 +66,7 @@ func LoadPolicy(paths ...string) (Policy, error) {
 		}
 		if next.Mode != "" {
 			if !validMode(next.Mode) {
-				return p, fmt.Errorf("guard policy %s: mode must be observe, balanced or strict", path)
+				return p, fmt.Errorf("guard policy %s: mode must be auto, observe, balanced or strict", path)
 			}
 			p.Mode = next.Mode
 		}
@@ -77,13 +79,13 @@ func LoadPolicy(paths ...string) (Policy, error) {
 	return p, nil
 }
 
-func validMode(m Mode) bool { return m == Observe || m == Balanced || m == Strict }
+func validMode(m Mode) bool { return m == Auto || m == Observe || m == Balanced || m == Strict }
 
 // ParseMode validates a mode given on the command line.
 func ParseMode(s string) (Mode, error) {
 	m := Mode(strings.ToLower(strings.TrimSpace(s)))
 	if !validMode(m) {
-		return "", fmt.Errorf("mode must be observe, balanced or strict")
+		return "", fmt.Errorf("mode must be auto, observe, balanced or strict")
 	}
 	return m, nil
 }

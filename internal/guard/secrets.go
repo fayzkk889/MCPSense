@@ -10,6 +10,9 @@ import (
 // secretNames matches environment variable names that usually hold credentials.
 var secretNames = regexp.MustCompile(`(?i)(token|secret|passw(or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|session|cookie|bearer|dsn|connection[_-]?string|client[_-]?key)`)
 
+// Session and request identifiers appear in ordinary paths and are not secrets.
+var uuidValue = regexp.MustCompile(`(?i)^[a-z]*[_-]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // credentialFormats are well-known credential shapes, matched even when the
 // guard never saw the value itself.
 var credentialFormats = []struct {
@@ -37,7 +40,7 @@ type secretSet struct {
 func newSecretSet(env map[string]string) *secretSet {
 	s := &secretSet{values: map[string]string{}}
 	for name, value := range env {
-		if !secretNames.MatchString(name) || !plausibleSecret(value) {
+		if !secretNames.MatchString(name) || !plausibleSecret(value) || uuidValue.MatchString(value) {
 			continue
 		}
 		s.add(name, value)

@@ -241,6 +241,33 @@ func (s *Store) approved(id string, now time.Time) bool {
 type Session struct {
 	Tainted time.Time `json:"tainted"`
 	Sources []string  `json:"sources"`
+	// Updated keeps a session alive before it reads anything untrusted.
+	Updated time.Time `json:"updated"`
+	// Named are hosts and addresses the user wrote themselves.
+	Named []string `json:"named,omitempty"`
+	// Seen are hosts and addresses that appeared in untrusted content.
+	Seen []string `json:"seen,omitempty"`
+	// Hostile are those that appeared inside an injection attempt.
+	Hostile []string `json:"hostile,omitempty"`
+	// Attacked is set once an injection attempt was detected.
+	Attacked bool `json:"attacked,omitempty"`
+}
+
+func (s *Session) taint(source string) {
+	if s.Tainted.IsZero() {
+		s.Tainted = time.Now().UTC()
+	}
+	if len(s.Sources) < 32 && !contains(s.Sources, source) {
+		s.Sources = append(s.Sources, source)
+	}
+}
+
+// UpdateSession applies change and saves the result.
+func (s *Store) UpdateSession(id string, change func(*Session)) error {
+	sess := s.LoadSession(id)
+	change(&sess)
+	sess.Updated = time.Now().UTC()
+	return s.writeJSON(s.sessionPath(id), sess)
 }
 
 const sessionTTL = 12 * time.Hour
@@ -249,7 +276,7 @@ func (s *Store) sessionPath(id string) string { return s.path("sessions", fileNa
 
 func (s *Store) LoadSession(id string) Session {
 	var sess Session
-	if ok, err := s.readJSON(s.sessionPath(id), &sess); err != nil || !ok || time.Since(sess.Tainted) > sessionTTL {
+	if ok, err := s.readJSON(s.sessionPath(id), &sess); err != nil || !ok || time.Since(sess.Tainted) > sessionTTL && time.Since(sess.Updated) > sessionTTL {
 		return Session{}
 	}
 	return sess
@@ -257,18 +284,10 @@ func (s *Store) LoadSession(id string) Session {
 
 func (s *Store) Taint(id, source string) error {
 	sess := s.LoadSession(id)
-	if sess.Tainted.IsZero() {
-		sess.Tainted = time.Now().UTC()
+	if !sess.Tainted.IsZero() && contains(sess.Sources, source) {
+		return nil
 	}
-	for _, existing := range sess.Sources {
-		if existing == source {
-			return nil
-		}
-	}
-	if len(sess.Sources) < 32 {
-		sess.Sources = append(sess.Sources, source)
-	}
-	return s.writeJSON(s.sessionPath(id), sess)
+	return s.UpdateSession(id, func(sess *Session) { sess.taint(source) })
 }
 
 func (s *Store) ClearSession(id string) { _ = os.Remove(s.sessionPath(id)) }

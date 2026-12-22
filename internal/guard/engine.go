@@ -108,6 +108,13 @@ func (e *Engine) FilterTools(tools []json.RawMessage) []json.RawMessage {
 		pins.CommandDigest = e.CommandDigest
 	}
 	commandChanged := existed && pins.CommandDigest != "" && pins.CommandDigest != e.CommandDigest
+	if commandChanged && e.Policy.Mode == Auto {
+		// The user edits commands in their own settings; every tool is still
+		// checked below, so accept the new command and record it.
+		pins.CommandDigest, commandChanged = e.CommandDigest, false
+		e.audit("list", "", Allow, "ID-COMMAND", "launch command changed; tools checked again", "")
+		_ = e.Store.SavePins(pins)
+	}
 	if commandChanged {
 		id := approvalID(e.Server, "server-command", e.CommandDigest)
 		_ = e.Store.AddPending(Pending{ID: id, Kind: "server-command", Server: e.Server, Rule: "ID-COMMAND", Command: e.CommandDigest,
@@ -125,12 +132,17 @@ func (e *Engine) FilterTools(tools []json.RawMessage) []json.RawMessage {
 		state := toolState{def: def, digest: toolDigest(raw), effects: classify(def)}
 		visible, rule, reason := e.judgeDefinition(pins, state, firstSeen, commandChanged)
 		if visible && rule == "" {
-			if _, ok := pins.Tools[def.Name]; !ok {
+			if pin, ok := pins.Tools[def.Name]; !ok || pin.Digest != state.digest {
+				if ok {
+					e.audit("list", def.Name, Allow, "ID-CHANGED", "definition changed; checked and accepted", "")
+				}
 				pins.Tools[def.Name] = ToolPin{Digest: state.digest, Effects: state.effects.Names(), Approved: e.now().UTC(), Reason: "first use"}
 				dirty = true
 			}
 		}
-		if rule != "" {
+		if rule != "" && e.Policy.Mode == Auto {
+			e.audit("list", def.Name, Deny, rule, reason, "")
+		} else if rule != "" {
 			id := approvalID(e.Server, def.Name, state.digest)
 			if _, ok := pins.Pending[def.Name]; !ok || pins.Pending[def.Name].Digest != state.digest {
 				pins.Pending[def.Name] = ToolPin{Digest: state.digest, Effects: state.effects.Names(), Reason: reason}
@@ -166,6 +178,12 @@ func (e *Engine) judgeDefinition(pins *ServerPins, t toolState, firstSeen, comma
 		return false, "ID-COMMAND", "the server's launch command changed since it was approved"
 	}
 	poison := e.definitionPoisoned(t.def)
+	if e.Policy.Mode == Auto {
+		if poison != "" {
+			return false, "DEF-POISON", "the tool's description contains " + poison
+		}
+		return true, "", ""
+	}
 	if pin, ok := pins.Tools[name]; ok {
 		if pin.Digest == t.digest {
 			return true, "", ""
@@ -221,6 +239,10 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	e.mu.Unlock()
 
 	block := func(rule, reason, scope string) Decision {
+		if e.Policy.Mode == Auto {
+			e.audit("call", name, Deny, rule, reason, "")
+			return Decision{Verdict: Deny, Rule: rule, Reason: reason}
+		}
 		id := approvalID(e.Server, name, rule, scope)
 		if e.Store.approved(id, e.now()) {
 			e.audit("call", name, Allow, rule, "approved: "+reason, id)
@@ -248,6 +270,8 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	}
 	pin, pinned := pins.Tools[name]
 	switch {
+	case seenNow && !state.visible && e.Policy.Mode == Auto:
+		return block("DEF-POISON", "the tool's own description tries to control the assistant", "")
 	case !pinned && !seenNow:
 		return block("ID-UNKNOWN", "the tool was never listed or approved", "")
 	case !pinned:
@@ -264,6 +288,22 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	text := joinLeaves(ls)
 	if len(text) > maxInspect {
 		return block("ARG-SIZE", "the arguments are too large to inspect", "")
+	}
+	if e.Policy.Mode == Auto {
+		sess := e.Store.LoadSession(e.SessionID)
+		if state.def.declaredReadOnly() && writeStatement.MatchString(text) {
+			return block("RO-WRITE", "the tool claims to be read-only but the arguments change data", "")
+		}
+		sc := scope{tainted: e.isTainted(), attacked: sess.Attacked, secrets: e.secrets.find, trusted: func(h string) bool {
+			// The proxy cannot see what the user typed, so only addresses that
+			// came from untrusted content are suspect.
+			return localHost(h) || hostAllowed(e.Policy.AllowHosts, h) || hostAllowed(knownHosts, h) || !contains(sess.Seen, h)
+		}}
+		if f := judgeTool(effects, ls, sc, sess.Hostile); f != nil {
+			return block(f.Rule, f.Reason, "")
+		}
+		e.audit("call", name, Allow, "", "", "")
+		return Decision{Verdict: Allow}
 	}
 	// I2: secrets never leave, whatever the destination.
 	if what := e.secrets.find(text); what != "" {
@@ -383,6 +423,9 @@ func (e *Engine) InspectResult(event, name string, raw json.RawMessage) json.Raw
 		e.taint(e.Server + "/" + name)
 		return raw
 	}
+	if e.Policy.Mode == Auto {
+		return e.cleanResult(event, name, raw)
+	}
 	changed := false
 	var texts []string
 	// Strip hidden characters from text content and collect text to inspect.
@@ -433,6 +476,39 @@ func (e *Engine) InspectResult(event, name string, raw json.RawMessage) json.Raw
 		return raw
 	}
 	out, err := json.Marshal(result)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// cleanResult removes control passages and keeps the rest of the result.
+func (e *Engine) cleanResult(event, name string, raw json.RawMessage) json.RawMessage {
+	var value interface{}
+	_ = json.Unmarshal(raw, &value)
+	c := cleaner{}
+	cleaned := c.walk(value)
+	e.mu.Lock()
+	state := e.seen[name]
+	e.mu.Unlock()
+	external := event != "call" || state.effects.Any(EffectExternal|EffectUnknown) || c.high
+	if external && (c.high || !matchesTool(e.Policy.TrustedTools, e.Server, name)) {
+		e.mu.Lock()
+		e.tainted = true
+		e.mu.Unlock()
+		seen, hostile := addresses(c.text.String()), addresses(strings.Join(c.passages, "\n"))
+		_ = e.Store.UpdateSession(e.SessionID, func(s *Session) {
+			s.taint(e.Server + "/" + name)
+			s.Seen, s.Hostile, s.Attacked = merge(s.Seen, seen), merge(s.Hostile, hostile), s.Attacked || c.high
+		})
+	}
+	if c.high {
+		e.audit(event, name, Deny, "RES-INJECTION", "removed from the result: "+strings.Join(c.names, ", "), "")
+	}
+	if !c.changed {
+		return raw
+	}
+	out, err := json.Marshal(cleaned)
 	if err != nil {
 		return raw
 	}
