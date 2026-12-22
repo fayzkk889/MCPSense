@@ -57,7 +57,7 @@ async function main() {
   shell('npm', ['install', '-g', path.join(tmp, tarball)]);
   const mcpsense = path.join(prefix, windows ? 'mcpsense.cmd' : 'bin/mcpsense');
   const output = shell(mcpsense, ['install']);
-  assert.match(output, /Claude Code\s+connected, protected/); assert.match(output, /Cursor\s+connected, protected \(2 MCP servers\)/);
+  assert.match(output, /Claude Code\s+connected, protected/); assert.match(output, /Cursor\s+connected, protected \(commands/);
   console.log('ok  npm install and mcpsense install protect a new user');
 
   const entries = {...json(claude).mcpServers, ...json(cursor).mcpServers};
