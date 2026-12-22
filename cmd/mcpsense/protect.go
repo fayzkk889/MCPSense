@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fayzkk889/MCPSense/internal/guard"
 	"github.com/fayzkk889/MCPSense/internal/mcpserver"
@@ -71,9 +72,51 @@ func protectionStatus() string {
 		checked, blocked = protector.Counts()
 	}
 	if checked == 0 {
-		return "Automatic protection has not checked an action in this session. In Claude Code it starts after mcpsense install and a new session; in other apps MCPSense protects each wrapped MCP server instead."
+		return sharedStatus()
 	}
 	return fmt.Sprintf("Automatic protection is on: %d actions checked and %d blocked in this session.", checked, blocked)
+}
+
+// sharedStatus answers for a connection that checks nothing itself. The Claude
+// desktop app, for example, connects MCPSense once for chats and once for
+// Claude Code, and only the second is called by hooks.
+func sharedStatus() string {
+	store, err := guard.DefaultStore()
+	if err != nil {
+		return "Protection state is unreadable. Run mcpsense status in a terminal."
+	}
+	hooks := strings.HasPrefix(claudeProtection(), "protected")
+	servers, _ := store.ListServers()
+	if !hooks && len(servers) == 0 {
+		return "Automatic protection is not set up yet. Run: mcpsense install"
+	}
+	parts := []string{}
+	if hooks {
+		parts = append(parts, "Claude Code is protected (commands, web pages, files and MCP tools).")
+	}
+	if len(servers) > 0 {
+		names := []string{}
+		for _, server := range servers {
+			names = append(names, server.Name)
+		}
+		parts = append(parts, "Protected MCP servers: "+strings.Join(names, ", ")+".")
+	}
+	records, _ := store.RecentAudit(400)
+	blocked, latest := 0, time.Time{}
+	for _, r := range records {
+		if r.Verdict == guard.Deny && time.Since(r.Time) < 24*time.Hour {
+			blocked++
+			if r.Time.After(latest) {
+				latest = r.Time
+			}
+		}
+	}
+	if blocked == 0 {
+		parts = append(parts, "Nothing was blocked in the last 24 hours.")
+	} else {
+		parts = append(parts, fmt.Sprintf("Blocked in the last 24 hours: %d, latest at %s.", blocked, latest.Local().Format("15:04")))
+	}
+	return strings.Join(append(parts, "Another MCPSense connection does the checking; this one answers questions and scans."), " ")
 }
 
 const (

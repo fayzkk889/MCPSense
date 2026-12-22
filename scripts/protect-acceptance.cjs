@@ -108,6 +108,13 @@ async function main() {
 
   const status = (await call('tools/call', {name: 'mcpsense_status', arguments: {}})).structuredContent.protection;
   assert.match(status, /is on: \d+ actions checked and \d+ blocked/);
+  // A second connection, as in the Claude desktop app, must not claim protection is off.
+  const other = connect();
+  await other.call('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'chat', version: '1'}});
+  other.child.stdin.write(JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}) + '\n');
+  const shared = (await other.call('tools/call', {name: 'mcpsense_status', arguments: {}})).structuredContent.protection;
+  assert.match(shared, /^Claude Code is protected .*Blocked in the last 24 hours: \d+/); assert.ok(!shared.includes(secret));
+  await new Promise(resolve => { other.child.once('exit', resolve); other.child.stdin.end(); });
   await new Promise(resolve => { child.once('exit', resolve); child.stdin.end(); });
   const shown = run('status');
   assert.equal(shown.status, 0); assert.match(shown.stdout, /CMD-FETCH-EXEC/); assert.ok(!shown.stdout.includes(secret));
