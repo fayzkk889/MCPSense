@@ -70,6 +70,10 @@ var checkToOWASP = map[string]string{
 	"SKILL-001": "MCP06:2025", // Prompt injection in skill -> Intent Flow Subversion
 	"SKILL-002": "MCP02:2025", // Overbroad tool grant -> Privilege Escalation via Scope Creep
 	"SKILL-003": "MCP01:2025", // Sensitive file reference -> Token Mismanagement & Secret Exposure
+	"SKILL-004": "MCP06:2025", // Dangerous action directed by instructions -> Intent Flow Subversion
+	"CFG-001":   "MCP02:2025", // Auto-approval -> Privilege Escalation via Scope Creep
+	"CFG-002":   "MCP04:2025", // Configuration home redirect -> Software Supply Chain Attacks
+	"CFG-003":   "MCP05:2025", // Dangerous hook -> Command Injection & Execution
 
 	// CVE cross-reference
 	"CVE-001": "MCP04:2025", // Known CVE in dependency -> Software Supply Chain Attacks

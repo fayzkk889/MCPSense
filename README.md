@@ -229,6 +229,10 @@ Reports also carry a detector fingerprint derived from the checked-in rule sourc
 
 See the [reproducible before/after demonstration](docs/engineering/remediation-demo.md), [test report](docs/engineering/test-report.md), and [release readiness](docs/engineering/release-readiness.md).
 
+## Block attacks at run time (preview)
+
+`mcpsense guard install` puts your AI apps' stdio MCP servers behind the MCPSense Guard. It hides tools whose definitions or launch commands changed since you approved them, keeps secrets out of tool arguments, withholds results that carry instructions for the assistant, and after the session reads outside content, holds commands, destructive actions and data sent to unlisted hosts for your approval. Approvals need you at a terminal: `mcpsense guard approve <id>`. Start with `--mode observe` to see what it would block. See [the guard guide](docs/guard.md) for rules, policy and limits.
+
 ## GitHub Action
 
 To start in report-only mode, copy the [pull-request example](docs/examples/mcpsense-report-only.yml) to `.github/workflows/mcpsense.yml`. It inspects `.vscode/mcp.json` offline when the file changes and reports a finding count in the job summary. Adjust the trigger and target together for another configuration file. Findings leave the job successful, while an invalid or incomplete scan fails visibly.

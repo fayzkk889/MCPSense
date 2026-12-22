@@ -32,6 +32,28 @@ The October review already lists rug pulls, tool poisoning, shadowing, OAuth met
 5. **Fail closed on identity, fail visibly on judgment.** Unknown or changed definitions are hidden until approved. Detector hits ask a person, or block with a precise reason and an approval command. Never silent allow, never silent drop.
 6. **Do not break the user's work.** Start in observe mode. Pass through what the policy does not cover. Measure false blocks as carefully as missed attacks.
 
+## 2a. The shield: invariants, not signatures
+
+Patching each month's attack never ends. Every incident in section 1 is the same chain:
+
+**untrusted input → the model's decision → an effect.**
+
+Attackers change the input endlessly: a skill, a web page, an issue comment, a tool description, a changed server. They cannot change what they need at the end: code execution, data leaving, or destruction. So the shield is built on things that hold whatever text the model saw:
+
+| Invariant | Holds against | Mechanism |
+|---|---|---|
+| **I1 Identity.** Only the tool definitions and launch command a person approved can be used | Rug pulls, MCPoison, poisoned definitions, servers swapped in config | Digest pins. Changed or new high-effect tools are hidden until approved. A changed launch command means nothing is approved |
+| **I2 Secrets never leave.** A secret the guard can see never appears in an outbound argument, in any common encoding | Comment and Control, exfiltration through any tool | Value matching (raw, base64, URL-encoded) plus credential formats. Deny always |
+| **I3 No exit after untrusted input.** Once a session has taken in untrusted content, exec, egress to unlisted hosts and destructive effects need a person | The lethal trifecta, cross-server exfiltration, web and skill injection, including ones never seen before | Effect classes per tool, session taint shared by every guard under the same client, approval through a channel the model cannot drive |
+| **I4 Declared effects are enforced.** A read-only tool does not write | IoTDB-style bypasses, lying annotations | Arguments with write statements are refused for `readOnlyHint` tools |
+| **I5 Least authority at launch.** A server gets only the environment it declared | Secret harvesting by servers, install-time payloads | Minimal environment plus declared keys. Egress and file sandboxing where the OS allows |
+| **I6 Humans approve, not the model.** Approval needs an interactive terminal and is scoped and time-limited | An injected agent approving its own block | `guard approve` refuses without a TTY. Approvals name server, tool, rule and expiry |
+| **I7 Unknown is untrusted.** Unscanned, oversized, unparseable or unclassified traffic gets the stricter path | Evasion by size, encoding or novelty | Unparseable lines are dropped, oversized results taint, unknown effects are gated in strict mode |
+
+Detectors (the existing injection and directive engine) only add evidence and friction: they withhold high-confidence results and taint the session. A new attack that evades every detector still meets I1–I7 at the point of effect.
+
+What the shield cannot promise: it sees only traffic that passes through it. It cannot see built-in client tools until hooks land, servers configured without the guard, or a local process editing files under `~/.mcpsense`. `mcpsense guard status` reports unguarded servers so the gap is visible.
+
 ## 3. MCPSense Guard design
 
 ### Enforcement points
@@ -96,6 +118,23 @@ Each check needs vulnerable, fixed and benign fixtures, plus a regression case b
 | 2. Runtime blocking | Result injection filter, taint, secret egress, destination allowlist, annotation enforcement, approvals via elicitation or CLI | Replays of incidents 2, 3 and 5 are blocked end to end in a real client, with a measured false-block rate on benign workflows |
 | 3. Beyond MCP | Client hooks for built-in tools, HTTP gateway mode, Linux/macOS egress sandbox | `curl | sh`, git-remote exfiltration and secret-read-then-send are blocked in Claude Code built-in tools |
 | Ongoing | Independent evaluation: withheld attacks rotated each release, published versioned results | Results reproducible from the repository |
+
+## 5a. Built in this change (22 December 2026)
+
+- `internal/guard`: stdio proxy, invariants I1–I7, effect classification, shared session taint, secret matching, result inspection, approvals, audit log. A `startProcessEnv` host method gives wasm servers a minimal environment.
+- CLI: `mcpsense guard run | install | uninstall | approve | status`, docs in `docs/guard.md`.
+- `internal/commandrisk`: one list of dangerous capability classes, used by both the guard and the new scan checks.
+- Scan checks: SKILL-004 (instructions direct a dangerous action), CFG-001 (auto-approval and skipped permissions), CFG-002 (repository `.env` redirects an agent's settings home, names only), CFG-003 (dangerous hooks). That brings the total to 36 checks.
+- Evidence:
+  - 17 Go guard tests and 3 check tests, including replays of rug pull, poisoned definitions, hidden characters, secret egress, the backup-skill lure, the IoTDB read-only bypass, cross-server exfiltration, approval expiry, a benign workflow and the proxy end to end. The race detector passes.
+  - `scripts/guard-acceptance.cjs`: 11 checks through the packaged wasm CLI on Windows, now part of CI.
+  - Real Claude Code sessions:
+    - the injected page was withheld and the model ran nothing;
+    - a directly requested exfiltration command was blocked with CMD-GIT-REMOTE;
+    - the real MCPSense server worked through the guard with no blocks.
+  - Install and uninstall round-trip to identical settings.
+
+Still open: HTTP gateway, Codex/OpenCode wrapping, client hooks, OS sandboxing, MCP elicitation for approvals, and tuning detectors that taint benign content (for example base64-like digests in scan reports). The SEC-017/018/019, CI-001 and lockfile inventory items from section 4 also remain.
 
 ## 6. Evaluation
 

@@ -69,6 +69,7 @@ func rootCmd() *cobra.Command {
 	root.AddCommand(initConfigCmd())
 	root.AddCommand(verifyCmd())
 	root.AddCommand(mcpCmd())
+	root.AddCommand(guardCmd())
 
 	return root
 }

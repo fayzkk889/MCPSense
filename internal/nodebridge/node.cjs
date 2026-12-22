@@ -53,7 +53,7 @@ function createHost() {
   }
   function closeProcess(id) {
     const child = processes.get(id); if (!child) return;
-    processes.delete(id); child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+    processes.delete(id); child.stdin.destroy(); child.stdout.destroy(); child.stderr?.destroy();
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     if (process.platform === 'win32') {
       const promise = new Promise(resolve => {
@@ -131,14 +131,28 @@ function createHost() {
       return () => {finish(true, null); closeStream(id);};
     },
     closeStream,
-    startProcess(parts, callback) {
+    startProcess(parts, callback) { return this.startProcessEnv(parts, null, callback); },
+    // env, when given, is the complete child environment ("NAME=value" strings)
+    // and the child's stderr is passed through for client logs (guard mode).
+    startProcessEnv(parts, env, callback) {
       const done = settle(callback); let child, id;
       try {
         if (!Array.isArray(parts) || !parts.length || parts.length > 1024 || parts.some(p => typeof p !== 'string' || p.includes('\0'))) throw Error('invalid argv');
-        child = spawn(parts[0], parts.slice(1), {shell:false, windowsHide:true, detached:process.platform!=='win32', stdio:['pipe','pipe','pipe']});
+        let childEnv;
+        if (env !== null && env !== undefined) {
+          if (!Array.isArray(env) || env.length > 4096) throw Error('invalid env');
+          childEnv = {};
+          for (const entry of env) {
+            const at = typeof entry === 'string' ? entry.indexOf('=') : -1;
+            if (at < 1 || entry.includes('\0')) throw Error('invalid env');
+            childEnv[entry.slice(0, at)] = entry.slice(at + 1);
+          }
+        }
+        const guarded = childEnv !== undefined;
+        child = spawn(parts[0], parts.slice(1), {shell:false, windowsHide:true, detached:process.platform!=='win32', env:childEnv, stdio:['pipe','pipe', guarded ? 'inherit' : 'pipe']});
         id = next++; processes.set(id, child);
         const output = stream(child.stdout);
-        child.stderr.on('data', () => {}); // drain without retaining or exporting server logs
+        if (child.stderr) child.stderr.on('data', () => {}); // drain without retaining or exporting server logs
         child.stdin.on('error', () => {});
         child.once('error', () => {closeStream(output); processes.delete(id); done(true, null);});
         child.once('spawn', () => done(null, {id, stream:output}));

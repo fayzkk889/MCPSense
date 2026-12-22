@@ -166,11 +166,32 @@ func (w *Writer) Close() error {
 }
 
 func StartProcess(ctx context.Context, parts []string) (io.WriteCloser, io.ReadCloser, func(), error) {
-	args := js.Global().Get("Array").New(len(parts))
-	for i, p := range parts {
-		args.SetIndex(i, p)
+	return startProcess(ctx, parts, nil)
+}
+
+// StartProcessEnv starts a child with exactly env and passes its stderr through.
+func StartProcessEnv(ctx context.Context, parts, env []string) (io.WriteCloser, io.ReadCloser, func(), error) {
+	if env == nil {
+		env = []string{}
 	}
-	v, err := call(ctx, "startProcess", args)
+	return startProcess(ctx, parts, env)
+}
+
+func stringArray(values []string) js.Value {
+	a := js.Global().Get("Array").New(len(values))
+	for i, v := range values {
+		a.SetIndex(i, v)
+	}
+	return a
+}
+
+func startProcess(ctx context.Context, parts, env []string) (io.WriteCloser, io.ReadCloser, func(), error) {
+	args := stringArray(parts)
+	envValue := js.Null()
+	if env != nil {
+		envValue = stringArray(env)
+	}
+	v, err := call(ctx, "startProcessEnv", args, envValue)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("could not start authorized MCP server")
 	}
