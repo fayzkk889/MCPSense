@@ -15,6 +15,14 @@ test('update management preserves Cobra check/help validation and leading global
  for(const args of [['update'],['update','--repair-path'],['--no-update-check','update'],['--no-update-check=false','update'],['update','--check=false'],['update','--check'],['update','--check=1'],['update','--check=true']])assert.ok(managesUpdate(args));
  for(const args of [['scan'],['version'],['update','--help'],['--no-update-check','update','--plan-json']])assert.equal(managesUpdate(args),false);
 });
+test('npx client setup hands off to a persistent installation',()=>{
+ const {installsFromNpx}=require('./bin/run.js');
+ for(const cache of ['/home/u/.npm/_npx/ab/node_modules/mcpsense/bin','C:\\Users\\u\\npm-cache\\_npx\\ab\\node_modules\\mcpsense\\bin']){
+  assert.ok(installsFromNpx(['mcp','install'],cache));assert.ok(installsFromNpx(['--no-update-check','mcp','install','--client','cursor'],cache));
+  for(const args of [['mcp','serve'],['mcp','install','--help'],['scan','mcp install']])assert.equal(installsFromNpx(args,cache),false);
+ }
+ assert.equal(installsFromNpx(['mcp','install'],'/usr/lib/node_modules/mcpsense/bin'),false);
+});
 test('archive checksum rejects corruption and missing or ambiguous records',()=>{
  const {verifyArchive}=require('./install.js');const bytes=Buffer.from('synthetic');const digest=createHash('sha256').update(bytes).digest('hex');
  assert.doesNotThrow(()=>verifyArchive(bytes,`${digest}  archive.tar.gz\n`,'archive.tar.gz'));

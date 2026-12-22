@@ -185,6 +185,25 @@ async function update(args) {
   console.log('Updated: mcpsense v' + plan.latest_version);
   return 0;
 }
+function installFromNpx(args) {
+  const {version} = JSON.parse(fs.readFileSync(path.join(__dirname,'../package.json'),'utf8'));
+  const npm = npmCLI();
+  const prefix = runNode([npm,'prefix','--global'],{cwd:os.homedir()}).trim();
+  const root = layout(prefix).root, manifest = path.join(root,'package.json');
+  const current = exists(manifest) ? JSON.parse(fs.readFileSync(manifest,'utf8')).version : null;
+  if (!current || compare(current,version) < 0) {
+    console.error('Installing mcpsense v' + version + ' in ' + prefix + '...');
+    try {
+      runNode([npm,'install','--global','--prefix',prefix,'mcpsense@' + version,'--registry=https://registry.npmjs.org/','--strict-ssl=true','--ignore-scripts','--no-audit','--no-fund'],{cwd:os.homedir(),timeout:300000});
+    } catch (error) {
+      throw Error('could not install into npm’s global folder ' + prefix + '. Fix access to that folder, or choose one you own with: npm config set prefix <folder>\n' + error.message);
+    }
+    verify(root,version);
+  }
+  const result = spawnSync(process.execPath,[path.join(root,'bin/run.js'),...args],{stdio:'inherit',windowsHide:true,shell:false});
+  if (result.error) throw result.error;
+  return result.status ?? 2;
+}
 function postinstall() {
   const root = path.resolve(__dirname,'..'), prefix = process.env.npm_config_global_prefix;
   // npm sets global=true for -g; local/project/npx installs cannot migrate global files.
@@ -195,7 +214,7 @@ function postinstall() {
   if (result.skipped) { console.error('MCPSense: ' + result.skipped); return; }
   report(result);
 }
-module.exports = {compare,goVersion,bridge,repair,layout,firstCommand,verify,update,postinstall};
+module.exports = {compare,goVersion,bridge,repair,layout,firstCommand,verify,update,installFromNpx,postinstall};
 if (require.main === module) {
   try { if (process.argv[2] !== 'postinstall') throw Error('Unsupported management action'); postinstall(); }
   catch (e) { console.error('MCPSense installation conflict: ' + e.message + '\nNo PATH or security settings were changed.'); process.exitCode = 1; }

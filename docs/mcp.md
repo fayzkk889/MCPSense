@@ -1,31 +1,41 @@
 # MCPSense inside your assistant
 
-**Requires MCPSense 0.5.0 or newer.** Check `mcpsense version` before connecting. CLI and MCP are included in the same installation; earlier releases such as 0.4.5 do not include these commands. Public availability is shown by `mcpsense version --check` and the repository's release badges.
+**This guide describes MCPSense 0.5.2 or newer.** Check `mcpsense version` before connecting. In 0.5.0 and 0.5.1, setup always needs `--client`, and there is no `--replace`. CLI and MCP are included in the same installation; earlier releases such as 0.4.5 do not include these commands. Public availability is shown by `mcpsense version --check` and the repository's release badges.
 
 MCPSense can run as a local MCP server. Ask your coding assistant to inspect an MCP configuration, source project, agent instruction file, dependency lockfile, or live server. It uses the installed MCPSense scanner, check registry, reports, and baseline logic. There is no second detection engine or separate MCP package to keep synchronized.
 
 ## Connect once
 
-After installing a release that contains MCP support, open the project you want to inspect and choose your assistant:
+Open the project you want to inspect and run:
 
 ```sh
-mcpsense mcp install --client cursor --root .
-# Or choose one of these instead:
-mcpsense mcp install --client vscode --root .
-mcpsense mcp install --client copilot --root .
-mcpsense mcp install --client claude-code --root .
-mcpsense mcp install --client claude-desktop --root .
-mcpsense mcp install --client codex --root .
-mcpsense mcp install --client opencode --root .
+npm install -g mcpsense@latest
+mcpsense mcp install
 ```
+
+This finds Claude Code, Claude Desktop, Cursor, Codex and Copilot for your user and connects each one. `npx mcpsense@latest mcp install` does both steps. To choose one app, or to use VS Code or OpenCode, name it:
+
+```sh
+mcpsense mcp install --client claude-code
+mcpsense mcp install --client claude-desktop
+mcpsense mcp install --client cursor
+mcpsense mcp install --client codex
+mcpsense mcp install --client copilot
+mcpsense mcp install --client vscode
+mcpsense mcp install --client opencode
+```
+
+Claude Code is connected for your user, so MCPSense inspects whichever project you open. Every other app is limited to the directory you ran setup from, or the one you pass with `--root`. Run setup inside a project, not your home directory. To point an app at another project, run setup there with `--replace`.
+
+Quit Claude Desktop fully from the tray or menu bar before reopening it; closing the window is not enough. In Claude Code, start a new session and check `/mcp`.
 
 Restart the assistant, approve its MCPSense connection if prompted, and ask it to run `mcpsense_status`. To try the same first scan in any client, use a disposable project as the approved root and run `mcpsense init --example` in that project. Then ask:
 
 Call `mcpsense_scan` on `mcp.json` in manifest mode, offline. Report the findings and what was inspected.
 
-Setup preserves other servers and settings, keeps an exact private backup of an existing configuration, and prints its location. Running the same setup twice does not rewrite it. A different existing `mcpsense` entry is preserved for manual review. Setup does not silently expand its permissions or change its approved project.
+Setup preserves other servers and settings, keeps an exact private backup of an existing configuration, and prints its location. Running the same setup twice does not rewrite it. A different existing `mcpsense` entry is preserved unless you pass `--replace`, which keeps a backup. Setup does not silently expand its permissions or change its approved project.
 
-Default locations: Cursor uses `~/.cursor/mcp.json`; VS Code uses the approved project's `.vscode/mcp.json`; Copilot uses `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json`; Claude Code uses the project's `.mcp.json`; Codex uses `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. Claude Desktop uses its standard Windows/macOS/Linux location (Linux: `~/.config/Claude/claude_desktop_config.json`); other platforms require its actual `--config` path. Shared project settings contain machine-specific absolute launch paths: keep these local or adapt them before sharing with teammates.
+Default locations: Cursor uses `~/.cursor/mcp.json`; VS Code uses the approved project's `.vscode/mcp.json`; Copilot uses `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json`; Claude Code uses `~/.claude.json`, or the project's `.mcp.json` when you pass `--root` (that file must be approved inside Claude Code); Codex uses `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. Claude Desktop uses its standard Windows/macOS/Linux location (Linux: `~/.config/Claude/claude_desktop_config.json`). Packaged Windows builds read a private copy under `%LOCALAPPDATA%`, so setup writes every Claude Desktop settings folder that exists; other platforms require its actual `--config` path. Shared project settings contain machine-specific absolute launch paths: keep these local or adapt them before sharing with teammates.
 
 VS Code currently forwards eligible `.vscode/mcp.json` entries to its Copilot runtime. `--client copilot` writes the direct portable Copilot configuration instead. The [VS Code format reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) explains that distinction; Claude Desktop locations follow the [official local-server guide](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
@@ -41,7 +51,7 @@ mcpsense mcp config --client opencode --root .
 
 For any assistant with local stdio MCP support, generate a portable `command` and `args` pair with `mcpsense mcp config --client generic --root .` and place it in the assistant's MCP settings. Pass each argument as its own value. If the assistant has a terminal but lacks local MCP support, run `mcpsense scan <path> --offline --severity info --format json` in the project.
 
-The npm route needs Node.js 22+/npm, with no Go compiler or MCPSense `.exe`. The independent Go route needs Go 1.22+, with no Node/npm. Use a persistent global npm installation for setup: temporary `npx` cache paths would freeze an obsolete copy and are rejected. For this preview, build a persistent native binary from the checkout, or build the npm runtime and install the resulting local tarball as described below.
+The npm route needs Node.js 22+/npm, with no Go compiler or MCPSense `.exe`. The independent Go route needs Go 1.22+, with no Node/npm. Use a persistent global npm installation for setup: temporary `npx` cache paths are never saved, so `npx mcpsense@latest mcp install` first installs the package globally. For this preview, build a persistent native binary from the checkout, or build the npm runtime and install the resulting local tarball as described below.
 
 ### Connect the Cline CLI
 

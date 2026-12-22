@@ -107,7 +107,7 @@ func TestMCPSetupPreservesConflictingEntriesAndComments(t *testing.T) {
 		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := installMCPConfig(path, key, map[string]interface{}{"command": "mcpsense"}, isTOML); err == nil {
+		if _, _, err := installMCPConfig(path, key, map[string]interface{}{"command": "mcpsense"}, isTOML, false); err == nil {
 			t.Fatal("conflicting existing entry overwritten")
 		}
 		current, _ := os.ReadFile(path)
@@ -120,7 +120,7 @@ func TestMCPSetupPreservesConflictingEntriesAndComments(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backup, changed, err := installMCPConfig(path, "mcp_servers", map[string]interface{}{"command": "mcpsense", "args": []string{"mcp", "serve"}}, true)
+	backup, changed, err := installMCPConfig(path, "mcp_servers", map[string]interface{}{"command": "mcpsense", "args": []string{"mcp", "serve"}}, true, false)
 	if err != nil || !changed {
 		t.Fatal(backup, changed, err)
 	}
@@ -137,7 +137,7 @@ func TestMCPSetupPreservesLargeJSONNumbers(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backup, changed, err := installMCPConfig(path, "mcpServers", map[string]interface{}{"command": "mcpsense"}, false)
+	backup, changed, err := installMCPConfig(path, "mcpServers", map[string]interface{}{"command": "mcpsense"}, false, false)
 	if err != nil || !changed {
 		t.Fatal(backup, changed, err)
 	}
@@ -148,5 +148,109 @@ func TestMCPSetupPreservesLargeJSONNumbers(t *testing.T) {
 	saved, _ := os.ReadFile(backup)
 	if string(saved) != original {
 		t.Fatal("original backup changed")
+	}
+}
+
+func TestMCPSetupReplacesOnlyItsOwnEntry(t *testing.T) {
+	entry := map[string]interface{}{"command": "new", "args": []string{"mcp", "serve"}}
+	for _, test := range []struct {
+		key, text string
+		isTOML    bool
+	}{
+		{"mcpServers", `{"theme":"dark","mcpServers":{"other":{"command":"keep"},"mcpsense":{"command":"old"}}}`, false},
+		{"mcp_servers", "# mine\n[mcp_servers.mcpsense]\ncommand = \"old\"\nargs = [\"mcp\"]\n\n# keep this\n[mcp_servers.other]\ncommand = \"keep\"\n", true},
+	} {
+		path := filepath.Join(t.TempDir(), "settings")
+		if err := os.WriteFile(path, []byte(test.text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		backup, changed, err := installMCPConfig(path, test.key, entry, test.isTOML, true)
+		if err != nil || !changed {
+			t.Fatal(changed, err)
+		}
+		stored, _ := os.ReadFile(path)
+		saved, _ := os.ReadFile(backup)
+		if strings.Contains(string(stored), "old") || !strings.Contains(string(stored), "new") || !strings.Contains(string(stored), "keep") || string(saved) != test.text {
+			t.Fatal(string(stored))
+		}
+	}
+}
+
+func isolateMCPClients(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "Local"))
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"} {
+		t.Setenv(name, "")
+	}
+	return home
+}
+
+func TestMCPInstallDetectsAppsAndFollowsClaudeProjects(t *testing.T) {
+	home := isolateMCPClients(t)
+	run := func(args ...string) (string, error) {
+		command, output := rootCmd(), &strings.Builder{}
+		command.SetOut(output)
+		command.SetErr(output)
+		command.SetArgs(append([]string{"mcp", "install"}, args...))
+		err := command.Execute()
+		return output.String(), err
+	}
+	if _, err := run(); err == nil || !strings.Contains(err.Error(), "--client") {
+		t.Fatal("missing apps need actionable guidance", err)
+	}
+	for _, directory := range []string{".claude", ".cursor"} {
+		if err := os.Mkdir(filepath.Join(home, directory), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if output, err := run(); err != nil {
+		t.Fatal(output, err)
+	}
+	claude, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil || !strings.Contains(string(claude), `"serve"`) || strings.Contains(string(claude), "--root") {
+		t.Fatal("Claude Code must follow the opened project", string(claude), err)
+	}
+	cursor, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if err != nil || !strings.Contains(string(cursor), "--root") {
+		t.Fatal(string(cursor), err)
+	}
+	project := t.TempDir()
+	if output, err := run("--client", "claude-code", "--root", project); err != nil {
+		t.Fatal(output, err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("--client", "cursor", "--root", project); err == nil || !strings.Contains(err.Error(), "--replace") {
+		t.Fatal("conflict must name the remedy", err)
+	}
+	if output, err := run("--client", "cursor", "--root", project, "--replace"); err != nil {
+		t.Fatal(output, err)
+	}
+}
+
+func TestClaudeDesktopCoversPackagedWindowsSettings(t *testing.T) {
+	home := isolateMCPClients(t)
+	setup := mcpSetup{root: home}
+	paths, err := setup.configPaths("claude-desktop", "win32")
+	if err != nil || len(paths) != 1 || !strings.HasPrefix(paths[0], filepath.Join(home, "Roaming")) {
+		t.Fatal(paths, err)
+	}
+	packaged := []string{
+		filepath.Join(home, "Local", "Claude-Data", "claude_pzs8sxrjxfjjc"),
+		filepath.Join(home, "Local", "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude"),
+	}
+	for _, directory := range packaged {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths, err = setup.configPaths("claude-desktop", "win32")
+	if err != nil || len(paths) != 2 || filepath.Dir(paths[0]) != packaged[0] || filepath.Dir(paths[1]) != packaged[1] {
+		t.Fatal(paths, err)
 	}
 }

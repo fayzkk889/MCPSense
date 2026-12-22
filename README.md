@@ -53,7 +53,16 @@ This creates a synthetic example manifest and refuses to overwrite an existing `
 
 Check installation with `mcpsense version` and `mcpsense --help`. `mcpsense version --check` contacts only GitHub/npm for published-version metadata and prints both versions, channel disagreement, and update commands. It never installs automatically. Version 0.4.5 adds the interactive notices described above. Offline scans do not perform version lookups. An installed development preview can be newer than the published stable release.
 
-### Use MCPSense from your assistant (0.5.0+)
+### Use MCPSense from your assistant
+
+From the project you want to inspect, with MCPSense 0.5.2 or newer:
+
+```sh
+npm install -g mcpsense@latest
+mcpsense mcp install
+```
+
+This connects Claude Code, Claude Desktop, Cursor, Codex and Copilot when they are installed, and keeps your existing servers. Start a new session (fully quit and reopen Claude Desktop), then ask for `mcpsense_status`.
 
 For desktop VS Code, [open the project-scoped setup](https://mcpsense.site/docs/#vscode) to review the server configuration in the editor.
 
@@ -252,7 +261,7 @@ Inputs: `target` (required), `mode` (auto), `severity` (low), `fail-on` (high), 
 
 Run `go test ./... -count=1`, `go test -race ./...`, `go vet ./...`, and `node --test scripts/action.test.mjs npm/package.test.cjs`. CI tests Linux/Windows with Go 1.22 and 1.27. GoReleaser builds Linux amd64/arm64, macOS amd64/arm64 and Windows amd64. Cross-compilation alone does not demonstrate runtime correctness.
 
-To build the npm package as a maintainer, use Go 1.27.4 and Node.js 22+. Run `node scripts/build-npm-runtime.cjs`, `node scripts/npm-wasm-smoke.cjs`, then `node scripts/npm-product-suite.cjs`. Generated runtime assets are ignored by Git and must be built before packing or publishing. CI exercises actual offline npm installation and the shared product journeys on Windows, Linux and macOS with Node.js 22 and 24. The package includes the Go runtime's BSD license alongside MCPSense's unchanged MIT license. WebAssembly does not sandbox explicitly authorized MCP processes or turn metadata inspection into runtime attack prevention.
+To build the npm package as a maintainer, use Go 1.27.5 and Node.js 22+. Run `node scripts/build-npm-runtime.cjs`, `node scripts/npm-wasm-smoke.cjs`, then `node scripts/npm-product-suite.cjs`. Generated runtime assets are ignored by Git and must be built before packing or publishing. CI exercises actual offline npm installation and the shared product journeys on Windows, Linux and macOS with Node.js 22 and 24. The package includes the Go runtime's BSD license alongside MCPSense's unchanged MIT license. WebAssembly does not sandbox explicitly authorized MCP processes or turn metadata inspection into runtime attack prevention.
 
 The [40-description diagnostic corpus](testdata/description_benchmark.json) includes benign security documentation and semantic attacks. Observed precision was 0.7727 and recall 0.8500, with five false positives and three misses. It is a small authored corpus, not an independent field evaluation; detection percentages and statement coverage are not security guarantees.
 
