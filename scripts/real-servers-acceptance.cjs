@@ -12,8 +12,8 @@ const env = {...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(h
   XDG_CONFIG_HOME: path.join(home, '.config'), MCPSENSE_NO_UPDATE_CHECK: '1', npm_config_cache: process.env.npm_config_cache || (windows ? path.join(process.env.LOCALAPPDATA, 'npm-cache') : path.join(os.homedir(), '.npm')), npm_config_prefix: prefix,
   npm_config_ignore_scripts: 'true', npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false'};
 for (const k of ['CODEX_HOME', 'COPILOT_HOME', 'CLAUDE_CONFIG_DIR', 'MCPSENSE_GUARD_HOME']) delete env[k];
-const shell = (command, args) => {
-  const r = spawnSync(windows && command.includes(" ") ? `"${command}"` : command, args.map(a => windows ? `"${a}"` : a), {cwd: work, env, encoding: 'utf8', shell: windows, windowsHide: true, timeout: 120000});
+const shell = (command, args, timeout = 120000) => {
+  const r = spawnSync(windows && command.includes(" ") ? `"${command}"` : command, args.map(a => windows ? `"${a}"` : a), {cwd: work, env, encoding: 'utf8', shell: windows, windowsHide: true, timeout});
   assert.equal(r.status, 0, `${command} ${args[0]}: ${r.stdout}${r.stderr}${r.error || ''}`); return r.stdout;
 };
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -56,6 +56,9 @@ async function main() {
   const tarball = shell('npm', ['pack', path.join(root, 'npm'), '--pack-destination', tmp]).trim().split(/\r?\n/).pop();
   shell('npm', ['install', '-g', path.join(tmp, tarball)]);
   const mcpsense = path.join(prefix, windows ? 'mcpsense.cmd' : 'bin/mcpsense');
+  // Download the servers first, so a timeout below means MCPSense hung and not that npm was slow.
+  for (const name of ['@modelcontextprotocol/server-filesystem@2.5.0', '@upstash/context7-mcp@4.9.16', '@modelcontextprotocol/server-memory@2.2.4', '@modelcontextprotocol/server-everything@2.5.0'])
+    shell('npx', ['-y', '-p', name, 'node', '--version'], 400000);
   const output = shell(mcpsense, ['install']);
   assert.match(output, /Claude Code\s+connected, protected/); assert.match(output, /Cursor\s+connected, protected \(commands/);
   console.log('ok  npm install and mcpsense install protect a new user');
