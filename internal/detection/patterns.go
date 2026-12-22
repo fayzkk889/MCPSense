@@ -52,6 +52,17 @@ func (e *PatternEngine) Scan(content string) []PatternMatch {
 	return e.scanWithFilter(content, "")
 }
 
+// ScanOnly runs the patterns with the given IDs.
+func (e *PatternEngine) ScanOnly(content string, ids map[string]bool) []PatternMatch {
+	chosen := &PatternEngine{}
+	for _, p := range e.patterns {
+		if ids[p.ID] {
+			chosen.patterns = append(chosen.patterns, p)
+		}
+	}
+	return chosen.scanWithFilter(content, "")
+}
+
 // ScanDescriptions runs only description-targeted patterns against the given content.
 func (e *PatternEngine) ScanDescriptions(content string) []PatternMatch {
 	return e.scanWithFilter(content, "description")

@@ -67,7 +67,7 @@ Optional `~/.mcpsense/guard/policy.json`:
 
 ## Limits
 
-- This lowers risk; it does not make every attack impossible. New wording can pass the text detectors, and a determined script can hide what it does. The rules on actions are there for the text that gets through.
+- This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A determined script can still hide what it does.
 - Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
 - In apps other than Claude Code, the app's built-in shell, file and web tools are not covered, and remote (HTTP) servers are not covered.
 - Automatic mode accepts a server update whose new description looks harmless. Use `balanced` to review each change.

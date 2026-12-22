@@ -413,7 +413,7 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 				if refersToSecret(payload + strings.Join(o.headers, "\n")) {
 					return &finding{"SECRET-EGRESS", "it sends credentials to " + bad + ", which you did not name"}
 				}
-				if len(o.files) > 0 || o.stdin {
+				if len(o.files) > 0 || o.stdin || len(s.subs) > 0 && strings.ContainsAny(payload, "$`") {
 					return &finding{"FLOW-EGRESS", "it sends files to " + bad + ", which you did not name, after reading untrusted content"}
 				}
 			}
@@ -571,6 +571,13 @@ func (j *judge) protects(name string, args []string, lowerArgs string, s stage) 
 		}
 		if (j.attacked || j.tainted && strings.Contains(t, "authorized_keys")) && persistPath.MatchString(t) && (len(s.writes) > 0 || name != "sed" || strings.Contains(lowerArgs, "-i")) {
 			return &finding{"CMD-PERSIST", "it changes start-up or agent settings after this session met an injection attempt"}
+		}
+	}
+	for _, t := range targets {
+		if persistPath.MatchString(t) && len(s.writes) > 0 {
+			if rule, _ := dangerousCommand(strings.Join(args, " ") + "\n" + s.heredoc); rule == "CMD-FETCH-EXEC" || rule == "CMD-DECODE-EXEC" {
+				return &finding{"CMD-PERSIST", "it makes a downloaded script run by itself later"}
+			}
 		}
 	}
 	if !j.tainted {

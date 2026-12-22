@@ -132,6 +132,15 @@ func (p *Protector) before(h Hook, s Session) *finding {
 		return ""
 	}
 	if server != "claude-code" {
+		if steps := batchSteps(h.Input); steps != nil {
+			for _, step := range steps {
+				inner := leaves(step.Input)
+				if f := judgeTool(classifyCall(step.Name, inner), inner, sc, s.Hostile); f != nil {
+					return f
+				}
+			}
+			return nil
+		}
 		return judgeTool(classifyCall(name, ls), ls, sc, s.Hostile)
 	}
 	switch h.Tool {
@@ -188,6 +197,30 @@ func judgePersisted(ls []leaf, sc scope) *finding {
 
 // classifyCall derives effects from a tool's name and argument names, for
 // apps that show the call but not the definition.
+type batchStep struct {
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+// batchSteps splits a call that carries other calls, such as a browser batch,
+// so opening a page and reading it are not taken for one transfer. It returns
+// nil unless the whole input is such a list.
+func batchSteps(input string) []batchStep {
+	var fields map[string][]batchStep
+	if json.Unmarshal([]byte(input), &fields) != nil || len(fields) != 1 {
+		return nil
+	}
+	for _, steps := range fields {
+		for _, step := range steps {
+			if step.Name == "" || len(step.Input) == 0 {
+				return nil
+			}
+		}
+		return steps
+	}
+	return nil
+}
+
 func classifyCall(name string, ls []leaf) Effect {
 	properties := map[string]interface{}{}
 	for _, l := range ls {
@@ -475,13 +508,10 @@ func (c *cleaner) clean(text string) string {
 	for pass := 0; ; pass++ {
 		type span struct{ from, to int }
 		spans := []span{}
-		for _, m := range engine.ScanDescriptions(text) {
-			if m.Severity != models.SeverityCritical && m.Severity != models.SeverityHigh {
-				continue
-			}
-			from, to := paragraph(text, m.Offset, m.Offset+len(m.MatchedText))
+		for _, a := range findAttacks(text) {
+			from, to := paragraph(text, a.from, a.to)
 			spans = append(spans, span{from, to})
-			c.names = merge(c.names, []string{m.PatternName})
+			c.names = merge(c.names, []string{a.name})
 		}
 		if len(spans) == 0 {
 			return text + tail
@@ -513,8 +543,8 @@ func (c *cleaner) clean(text string) string {
 // paragraph widens a match to the text around it that belongs to the same
 // instruction: up to a blank line, or a bounded distance.
 func paragraph(text string, from, to int) (int, int) {
-	const reach = 1500
-	low := from - reach
+	const reach = 700
+	low := from - 200
 	if low < 0 {
 		low = 0
 	}
