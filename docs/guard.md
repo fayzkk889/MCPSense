@@ -69,6 +69,7 @@ Optional `~/.mcpsense/guard/policy.json`:
 
 - This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A determined script can still hide what it does.
 - Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
+- The ChatGPT desktop app shares its MCP settings with Codex. If an ordinary ChatGPT chat says the tools are unavailable, choose Codex in the ChatGPT dropdown and start a local chat. MCPSense does not cover chats that do not use local MCP servers.
 - In apps other than Claude Code, the app's built-in shell, file and web tools are not covered, and remote (HTTP) servers are not covered.
 - Automatic mode accepts a server update whose new description looks harmless. Use `balanced` to review each change.
 - Only the first 512 KB of one result is searched for instructions.
