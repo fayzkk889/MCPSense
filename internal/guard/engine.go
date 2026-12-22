@@ -265,11 +265,16 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	if err != nil {
 		return block("STATE", "guard state is unreadable", "")
 	}
-	if pins.CommandDigest != "" && pins.CommandDigest != e.CommandDigest {
+	if pins.CommandDigest != "" && pins.CommandDigest != e.CommandDigest && e.Policy.Mode != Auto {
 		return block("ID-COMMAND", "the server's launch command changed since it was approved", e.CommandDigest)
 	}
 	pin, pinned := pins.Tools[name]
+	// Apps and hooks may call a tool before listing tools, or one the server
+	// leaves out of its list. Assistants only see listed tools, so automatic
+	// mode judges such a call by what it does.
+	unlisted := e.Policy.Mode == Auto && !pinned && !seenNow
 	switch {
+	case unlisted:
 	case seenNow && !state.visible && e.Policy.Mode == Auto:
 		return block("DEF-POISON", "the tool's own description tries to control the assistant", "")
 	case !pinned && !seenNow:
@@ -280,7 +285,9 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 		return block("ID-CHANGED", "the tool's definition changed since it was approved", state.digest)
 	}
 	effects := state.effects
-	if !seenNow {
+	if unlisted {
+		effects = classifyCall(name, leaves(args))
+	} else if !seenNow {
 		effects = effectsFromNames(pin.Effects)
 	}
 
