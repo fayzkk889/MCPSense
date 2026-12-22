@@ -22,7 +22,7 @@ type guardTarget struct {
 }
 
 // guardClients lists every app the guard knows, for --client help.
-const guardClients = "claude-code, claude-desktop, cursor, copilot, vscode, cline, windsurf, gemini, codex, opencode, zed"
+const guardClients = "claude-code, claude-desktop, cursor, copilot, vscode, cline, windsurf, gemini, qwen, codex, opencode, zed"
 
 func guardHome() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -58,6 +58,8 @@ func guardCandidates(root, platform string) []guardTarget {
 		{Client: "windsurf", Path: filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), Format: "json", Key: "mcpServers", Shape: "standard"},
 		{Client: "gemini", Path: filepath.Join(home, ".gemini", "settings.json"), Format: "json", Key: "mcpServers", Shape: "standard"},
 		{Client: "gemini", Path: filepath.Join(root, ".gemini", "settings.json"), Format: "json", Key: "mcpServers", Shape: "standard", Scope: project},
+		{Client: "qwen", Path: filepath.Join(home, ".qwen", "settings.json"), Format: "json", Key: "mcpServers", Shape: "standard"},
+		{Client: "qwen", Path: filepath.Join(root, ".qwen", "settings.json"), Format: "json", Key: "mcpServers", Shape: "standard", Scope: project},
 		{Client: "codex", Path: filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "config.toml"), Format: "toml", Key: "mcp_servers", Shape: "standard"},
 		{Client: "codex", Path: filepath.Join(root, ".codex", "config.toml"), Format: "toml", Key: "mcp_servers", Shape: "standard", Scope: project},
 		{Client: "opencode", Path: filepath.Join(xdg, "opencode", "opencode.json"), Format: "json", Key: "mcp", Shape: "opencode"},

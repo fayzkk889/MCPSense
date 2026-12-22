@@ -21,7 +21,7 @@ func guardCmd() *cobra.Command {
 for other apps, troubleshooting, and teams that want manual approvals
 (--mode balanced or strict).`,
 	}
-	command.AddCommand(guardRunCmd(), guardApproveCmd(), guardStatusCmd(), guardSetupCmd(true), guardSetupCmd(false))
+	command.AddCommand(guardRunCmd(), guardHookCmd(), guardApproveCmd(), guardStatusCmd(), guardSetupCmd(true), guardSetupCmd(false))
 	return command
 }
 
@@ -198,7 +198,11 @@ func guardStatusCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(out, "MCPSense %s, protection mode: %s\n", version, policy.Mode)
-			fmt.Fprintf(out, "Claude Code: %s\n\n", claudeProtection())
+			names, states := agentProtection()
+			for i, name := range names {
+				fmt.Fprintf(out, "%s: %s\n", name, states[i])
+			}
+			fmt.Fprintln(out)
 			servers, err := store.ListServers()
 			if err != nil {
 				return err

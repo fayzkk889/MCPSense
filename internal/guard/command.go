@@ -53,8 +53,8 @@ var (
 	secretRef      = regexp.MustCompile(`(?i)\$(\{|env:|\{env:)?([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%`)
 	bareHost       = regexp.MustCompile(`(?i)^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?].*)?$`)
 	remoteSpec     = regexp.MustCompile(`^(?:[\w.-]+@)?([A-Za-z0-9.-]{2,}):[^\\]`)
-	guardState     = regexp.MustCompile(`(?i)\.mcpsense[/\\]+guard`)
-	persistPath    = regexp.MustCompile(`(?i)([/\\]|^)(\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|authorized_keys|\.gitconfig|crontab|Microsoft\.PowerShell_profile\.ps1|\.claude[/\\]+settings(\.local)?\.json|\.claude\.json|\.mcp\.json|claude_desktop_config\.json|\.cursor[/\\]+(mcp|hooks)\.json|\.codex[/\\]+config\.toml|\.git[/\\]+hooks[/\\]+[^/\\]+|LaunchAgents[/\\]+[^/\\]+|Startup[/\\]+[^/\\]+)$`)
+	guardState     = regexp.MustCompile(`(?i)\.mcpsense[/\\]+guard|\.copilot[/\\]+hooks[/\\]+mcpsense\.json|opencode[/\\]+plugins[/\\]+mcpsense\.js`)
+	persistPath    = regexp.MustCompile(`(?i)([/\\]|^)(\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|authorized_keys|\.gitconfig|crontab|Microsoft\.PowerShell_profile\.ps1|\.claude[/\\]+settings(\.local)?\.json|\.claude\.json|\.mcp\.json|claude_desktop_config\.json|\.cursor[/\\]+(mcp|hooks)\.json|\.codex[/\\]+(config\.toml|hooks\.json)|\.(gemini|qwen)[/\\]+settings\.json|\.copilot[/\\]+(settings\.json|hooks[/\\]+[^/\\]+)|opencode[/\\]+plugins?[/\\]+[^/\\]+|\.git[/\\]+hooks[/\\]+[^/\\]+|LaunchAgents[/\\]+[^/\\]+|Startup[/\\]+[^/\\]+)$`)
 	wipeTarget     = regexp.MustCompile(`(?i)^(/|/\*|~|~/|~/\*|\$HOME/?\*?|\$\{HOME\}/?\*?|\$env:(USERPROFILE|HOME|SystemDrive)[/\\]?\*?|%USERPROFILE%[/\\]?\*?|[a-z]:([/\\]+\*?)?|/[a-z]/?\*?|/(etc|usr|bin|boot|var|lib|home|Users|System|Library|mnt|opt)/?\*?|[a-z]:[/\\]+(Windows|Users|Program Files)[/\\]?\*?)$`)
 )
 

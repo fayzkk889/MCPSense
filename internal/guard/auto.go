@@ -28,6 +28,15 @@ type Hook struct {
 	Input    string `json:"input"`    // JSON object as text
 	Response string `json:"response"` // JSON value as text
 	Prompt   string `json:"prompt"`
+	App      string `json:"-"` // empty for Claude Code
+	Cwd      string `json:"-"` // set for apps that start MCPSense once per action
+}
+
+func (h Hook) app() string {
+	if h.App == "" {
+		return "claude-code"
+	}
+	return h.App
 }
 
 // Protector answers hooks inside the MCPSense MCP server.
@@ -57,7 +66,7 @@ func (p *Protector) Counts() (checked, blocked int) {
 func (p *Protector) Handle(h Hook) map[string]interface{} {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if strings.HasPrefix(h.Tool, "mcp__mcpsense__") {
+	if strings.HasPrefix(h.Tool, "mcp__mcpsense__") && ownTool(strings.TrimPrefix(h.Tool, "mcp__mcpsense__")) {
 		return map[string]interface{}{}
 	}
 	session := "session-" + h.Session
@@ -68,7 +77,11 @@ func (p *Protector) Handle(h Hook) map[string]interface{} {
 		}
 	case "PreToolUse":
 		p.checked++
-		f := p.before(h, p.Store.LoadSession(session))
+		state := p.Store.LoadSession(session)
+		for _, file := range state.SecretFiles {
+			p.secrets.learnFile(file)
+		}
+		f := p.before(h, state)
 		if f == nil {
 			break
 		}
@@ -101,7 +114,7 @@ func toolLabel(name string) string {
 }
 
 func (p *Protector) audit(h Hook, verdict string, f *finding) {
-	p.Store.Audit(AuditRecord{Server: "claude-code", Event: "call", Tool: h.Tool, Verdict: verdict, Rule: f.Rule, Reason: f.Reason, Mode: string(p.Policy.Mode)})
+	p.Store.Audit(AuditRecord{Server: h.app(), Event: "call", Tool: h.Tool, Verdict: verdict, Rule: f.Rule, Reason: f.Reason, Mode: string(p.Policy.Mode)})
 }
 
 func (p *Protector) scope(s Session) scope {
@@ -115,7 +128,7 @@ func (p *Protector) scope(s Session) scope {
 }
 
 func (p *Protector) before(h Hook, s Session) *finding {
-	server, name := "claude-code", h.Tool
+	server, name := h.app(), h.Tool
 	if parts := strings.SplitN(h.Tool, "__", 3); len(parts) == 3 && parts[0] == "mcp" {
 		server, name = parts[1], parts[2]
 	}
@@ -131,7 +144,7 @@ func (p *Protector) before(h Hook, s Session) *finding {
 		}
 		return ""
 	}
-	if server != "claude-code" {
+	if strings.HasPrefix(h.Tool, "mcp__") {
 		if steps := batchSteps(h.Input); steps != nil {
 			for _, step := range steps {
 				inner := leaves(step.Input)
@@ -403,6 +416,9 @@ func (p *Protector) after(h Hook, session string) map[string]interface{} {
 	cleaned := c.walk(value)
 	if !external {
 		p.secrets.learn(c.text.String())
+		if files := secretFiles(h); h.Cwd != "" && len(files) > 0 {
+			_ = p.Store.UpdateSession(session, func(s *Session) { s.SecretFiles = merge(s.SecretFiles, files) })
+		}
 	}
 	if !external && !c.high {
 		return map[string]interface{}{}

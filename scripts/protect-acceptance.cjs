@@ -47,7 +47,7 @@ async function main() {
 
   const installed = run('install');
   assert.equal(installed.status, 0, installed.stdout + installed.stderr);
-  assert.match(installed.stdout, /Claude Code\s+connected, protected/); assert.match(installed.stdout, /Cursor\s+connected, protected \(1 MCP server\)/);
+  assert.match(installed.stdout, /Claude Code\s+connected, protected/); assert.match(installed.stdout, /Cursor\s+connected, protected \(commands/);
   const settings = json(files.settings);
   assert.deepEqual(settings.hooks.PreToolUse[0], originals.settings.hooks.PreToolUse[0], 'the user hook must stay first and unchanged');
   assert.equal(settings.model, 'opus');
@@ -117,7 +117,7 @@ async function main() {
   // Some apps pass only the text on, so it must carry the same facts.
   for (const part of [shared, statusResult.structuredContent.root, 'Scan permissions: network off', 'Scan modes: static'])
     assert.ok(statusResult.content[0].text.includes(part), part);
-  assert.match(shared, /^Claude Code is protected .*Blocked in the last 24 hours: \d+/); assert.ok(!shared.includes(secret));
+  assert.match(shared, /^Fully protected .*Claude Code.*Blocked in the last 24 hours: \d+/); assert.ok(!shared.includes(secret));
   await new Promise(resolve => { other.child.once('exit', resolve); other.child.stdin.end(); });
   await new Promise(resolve => { child.once('exit', resolve); child.stdin.end(); });
   // An app may rewrite its settings and drop the protection. Status must say so.

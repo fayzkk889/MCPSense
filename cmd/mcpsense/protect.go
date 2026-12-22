@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -85,15 +83,27 @@ func sharedStatus() string {
 	if err != nil {
 		return "Protection state is unreadable. Run mcpsense status in a terminal."
 	}
-	hooks := strings.HasPrefix(claudeProtection(), "protected")
+	names, states := agentProtection()
+	full, waiting := []string{}, ""
+	for i, name := range names {
+		if states[i] == fullProtection {
+			full = append(full, name)
+		} else if strings.HasPrefix(states[i], "one step left") {
+			waiting = name + ": " + states[i] + "."
+		}
+	}
+	hooks := len(full) > 0
 	known, _ := store.ListServers()
 	servers, open := currentServers(known)
-	if !hooks && len(servers) == 0 {
+	if !hooks && waiting == "" && len(servers) == 0 {
 		return "Automatic protection is not set up yet. Run: mcpsense install"
 	}
 	parts := []string{}
 	if hooks {
-		parts = append(parts, "Claude Code is protected (commands, web pages, files and MCP tools).")
+		parts = append(parts, "Fully protected (commands, web pages, files and MCP tools): "+strings.Join(full, ", ")+".")
+	}
+	if waiting != "" {
+		parts = append(parts, waiting)
 	}
 	if len(servers) > 0 {
 		names := []string{}
@@ -128,7 +138,7 @@ const (
 	afterTools  = "Bash|PowerShell|WebFetch|WebSearch|Read|Grep|mcp__.*"
 )
 
-func hookGroups() map[string]map[string]interface{} {
+func hookGroups() map[string]interface{} {
 	group := func(event, matcher string, fields ...string) map[string]interface{} {
 		input := map[string]interface{}{"event": event, "session": "${session_id}"}
 		for i := 0; i+1 < len(fields); i += 2 {
@@ -140,7 +150,7 @@ func hookGroups() map[string]map[string]interface{} {
 		}
 		return g
 	}
-	return map[string]map[string]interface{}{
+	return map[string]interface{}{
 		"UserPromptSubmit": group("UserPromptSubmit", "", "prompt", "prompt"),
 		"PreToolUse":       group("PreToolUse", beforeTools, "tool", "tool_name", "input", "tool_input"),
 		"PostToolUse":      group("PostToolUse", afterTools, "tool", "tool_name", "input", "tool_input", "response", "tool_response"),
@@ -165,76 +175,7 @@ func claudeSettingsPath() string {
 // setClaudeHooks adds or removes MCPSense's hooks in Claude Code's user
 // settings and keeps every other setting and hook.
 func setClaudeHooks(add bool) (path, backup string, changed bool, err error) {
-	path = displayPath(claudeSettingsPath())
-	original, readErr := utils.ReadBounded(path, maxMCPConfig)
-	exists := readErr == nil
-	if _, statErr := os.Lstat(path); !exists && !os.IsNotExist(statErr) {
-		return path, "", false, fmt.Errorf("settings are not a readable regular file")
-	}
-	if !exists && !add {
-		return path, "", false, nil
-	}
-	document := map[string]interface{}{}
-	if exists && len(bytes.TrimSpace(original)) > 0 {
-		decoder := json.NewDecoder(bytes.NewReader(original))
-		decoder.UseNumber()
-		if !json.Valid(original) || decoder.Decode(&document) != nil || document == nil {
-			return path, "", false, fmt.Errorf("existing settings are not valid JSON; they were preserved")
-		}
-	}
-	hooks := map[string]interface{}{}
-	if value, ok := document["hooks"]; ok {
-		var valid bool
-		if hooks, valid = value.(map[string]interface{}); !valid {
-			return path, "", false, fmt.Errorf("existing hooks are not an object; they were preserved")
-		}
-	}
-	for event, group := range hookGroups() {
-		current, isList := hooks[event].([]interface{})
-		if hooks[event] != nil && !isList {
-			return path, "", false, fmt.Errorf("existing %s hooks are not a list; they were preserved", event)
-		}
-		kept, present := []interface{}{}, false
-		for _, g := range current {
-			if !ourHookGroup(g) {
-				kept = append(kept, g)
-			} else if add && !present && reflect.DeepEqual(g, interface{}(group)) {
-				kept, present = append(kept, g), true
-			}
-		}
-		if add && !present {
-			kept = append(kept, group)
-		}
-		if len(kept) != len(current) || add && !present {
-			changed = true
-		}
-		if len(kept) == 0 {
-			delete(hooks, event)
-		} else {
-			hooks[event] = kept
-		}
-	}
-	if !changed {
-		return path, "", false, nil
-	}
-	if len(hooks) == 0 {
-		delete(document, "hooks")
-	} else {
-		document["hooks"] = hooks
-	}
-	data, err := json.MarshalIndent(document, "", "  ")
-	if err != nil {
-		return path, "", false, err
-	}
-	data = append(data, '\n')
-	if !exists {
-		if err = nodebridge.MkdirAll(nodebridge.Dir(path), 0700); err == nil {
-			err = os.WriteFile(path, data, 0600)
-		}
-		return path, "", err == nil, err
-	}
-	backup, err = replaceConfig(path, original, data)
-	return path, displayPath(backup), err == nil, err
+	return editHooks(displayPath(claudeSettingsPath()), hookGroups(), nil, ourHookGroup, add)
 }
 
 // Hooks can call MCP tools since Claude Code 2.1.118. Older versions could
@@ -288,10 +229,25 @@ func protectApps(out io.Writer, client string, configs []string, hooks bool) {
 			fmt.Fprintln(out, "  claude-code: already protected")
 		}
 	}
+	for _, app := range guard.HookApps {
+		if len(configs) > 0 || client != app && (client != "" || !appPresent(app)) {
+			continue
+		}
+		if path, backup, changed, err := setAppHooks(app, true); err != nil {
+			fmt.Fprintf(out, "  %s: its own tools are not protected, %v (%s)\n", app, err, path)
+		} else if changed {
+			fmt.Fprintf(out, "  %s: its own tools are now checked (%s)\n", app, path)
+			if backup != "" {
+				fmt.Fprintf(out, "    Original settings backup: %s\n", backup)
+			}
+		} else {
+			fmt.Fprintf(out, "  %s: its own tools are already checked\n", app)
+		}
+	}
 	_ = guardServers(out, guardRequest{install: true, client: client, configs: configs, root: ".", quiet: true})
 }
 
-var appNames = map[string]string{"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "cursor": "Cursor", "copilot": "Copilot CLI", "vscode": "VS Code", "cline": "Cline", "windsurf": "Windsurf", "gemini": "Gemini CLI", "codex": "Codex", "opencode": "OpenCode", "zed": "Zed"}
+var appNames = map[string]string{"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "cursor": "Cursor", "copilot": "Copilot CLI", "vscode": "VS Code", "cline": "Cline", "windsurf": "Windsurf", "gemini": "Gemini CLI", "qwen": "Qwen Code", "codex": "Codex", "opencode": "OpenCode", "zed": "Zed"}
 
 // installCmd is the one command most people need: it connects MCPSense to
 // every AI app it finds and turns protection on, one line per app.
@@ -333,7 +289,7 @@ func installCmd() *cobra.Command {
 			return fmt.Errorf("no supported AI app was found for this user. Supported: %s", guardClients)
 		}
 		fmt.Fprintf(out, "MCPSense %s\n\n", version)
-		problems := 0
+		problems, nothing := 0, "there is nothing to approve"
 		for _, client := range detected {
 			details := &strings.Builder{}
 			var err error
@@ -358,6 +314,11 @@ func installCmd() *cobra.Command {
 			switch {
 			case client == "claude-code" && strings.Contains(notes.String(), "now checked"), client == "claude-code" && strings.Contains(notes.String(), "already protected"):
 				state += ", protected (commands, web pages, files and MCP tools)"
+			case client == "codex" && hooked(client) && !codexApproved():
+				state += ", one step left"
+				nothing = "nothing else needs your approval"
+			case strings.Contains(notes.String(), "own tools are now checked"), strings.Contains(notes.String(), "own tools are already checked"):
+				state += ", protected (commands, web pages, files and MCP tools)"
 			case servers > 0:
 				state += fmt.Sprintf(", protected (%d MCP %s)", servers, plural(servers, "server"))
 			default:
@@ -367,8 +328,14 @@ func installCmd() *cobra.Command {
 			if err != nil {
 				fmt.Fprintf(out, "  %-15s   %v\n", "", err)
 			}
+			if strings.HasSuffix(state, "one step left") {
+				fmt.Fprintf(out, "  %-15s   %s.\n", "", strings.ToUpper(codexStep[:1])+codexStep[1:])
+			}
+			if client == "opencode" && strings.Contains(notes.String(), "now checked") {
+				fmt.Fprintf(out, "  %-15s   Its first start can take a few minutes: OpenCode downloads its own plugin files once.\n", "")
+			}
 			for _, line := range strings.Split(notes.String(), "\n") {
-				if strings.Contains(line, "Not changed") || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") || strings.Contains(line, "update Claude Code") {
+				if strings.Contains(line, "Not changed") || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") && !hooked(client) || strings.Contains(line, "update Claude Code") {
 					if strings.Contains(line, "remote server") && client == "claude-code" {
 						continue // hooks already check remote tools there
 					}
@@ -376,7 +343,7 @@ func installCmd() *cobra.Command {
 				}
 			}
 		}
-		fmt.Fprintf(out, "\nRestart these apps, then work as usual. MCPSense blocks attacks by itself; there is nothing to approve.\nSee what it blocked: %[1]s status     Undo everything: %[1]s uninstall\n", typed())
+		fmt.Fprintf(out, "\nRestart these apps, then work as usual. MCPSense blocks attacks by itself; %[2]s.\nSee what it blocked: %[1]s status     Undo everything: %[1]s uninstall\n", typed(), nothing)
 		if problems > 0 {
 			return fmt.Errorf("%d %s could not be connected", problems, plural(problems, "app"))
 		}
@@ -429,6 +396,14 @@ func uninstallCmd() *cobra.Command {
 			fmt.Fprintf(out, "Not changed: %s: %v\n", path, hookErr)
 		} else if changed {
 			fmt.Fprintf(out, "Removed protection from %s\n", path)
+		}
+		for _, app := range guard.HookApps {
+			if path, _, changed, err := setAppHooks(app, false); err != nil {
+				fmt.Fprintf(out, "Not changed: %s: %v\n", path, err)
+				hookErr = err
+			} else if changed {
+				fmt.Fprintf(out, "Removed protection from %s\n", path)
+			}
 		}
 		if err := guardServers(out, guardRequest{remove: true, root: ".", quiet: true}); err != nil {
 			return err

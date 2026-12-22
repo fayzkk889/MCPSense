@@ -25,6 +25,11 @@ const files = ['mcpsense.wasm','wasm_exec.cjs','host.cjs','LICENSE.Go'];
 const hashes = Object.fromEntries(files.map(name => [name, createHash('sha256').update(fs.readFileSync(path.join(stage,name))).digest('hex')]));
 fs.writeFileSync(path.join(stage,'manifest.json'), JSON.stringify({version:pkg.version, toolchain, format:'go-js-wasm-v1', files:hashes},null,2)+'\n');
 fs.mkdirSync(output,{recursive:true});
-for (const name of [...files,'manifest.json']) fs.copyFileSync(path.join(stage,name),path.join(output,name));
+for (const name of [...files,'manifest.json']) {
+  // Go installs its toolchain read-only; a copy that kept that could not be replaced by the next build.
+  fs.chmodSync(path.join(stage,name),0o644);
+  if (fs.existsSync(path.join(output,name))) fs.chmodSync(path.join(output,name),0o644);
+  fs.copyFileSync(path.join(stage,name),path.join(output,name));
+}
 console.log(JSON.stringify({version:pkg.version, toolchain, output, bytes:fs.statSync(path.join(output,'mcpsense.wasm')).size, files:hashes},null,2));
 // Retain build evidence under ignored bin/. No destructive directory cleanup.

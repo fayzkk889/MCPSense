@@ -251,6 +251,9 @@ type Session struct {
 	Hostile []string `json:"hostile,omitempty"`
 	// Attacked is set once an injection attempt was detected.
 	Attacked bool `json:"attacked,omitempty"`
+	// SecretFiles are local files with credentials the assistant has read:
+	// paths only, never values.
+	SecretFiles []string `json:"secret_files,omitempty"`
 }
 
 func (s *Session) taint(source string) {
@@ -264,6 +267,8 @@ func (s *Session) taint(source string) {
 
 // UpdateSession applies change and saves the result.
 func (s *Store) UpdateSession(id string, change func(*Session)) error {
+	unlock := s.lock(s.sessionPath(id))
+	defer unlock()
 	sess := s.LoadSession(id)
 	change(&sess)
 	sess.Updated = time.Now().UTC()
@@ -271,6 +276,23 @@ func (s *Store) UpdateSession(id string, change func(*Session)) error {
 }
 
 const sessionTTL = 12 * time.Hour
+
+// lock makes read-change-write whole when an agent runs several actions at
+// once, each checked by its own process. A lock left by a crash expires.
+func (s *Store) lock(path string) func() {
+	name := path + ".lock"
+	_ = os.MkdirAll(filepath.Dir(path), 0700)
+	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(15 * time.Millisecond) {
+		if f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(name) }
+		}
+		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) > 3*time.Second {
+			_ = os.Remove(name)
+		}
+	}
+	return func() {}
+}
 
 func (s *Store) sessionPath(id string) string { return s.path("sessions", fileName(id)+".json") }
 

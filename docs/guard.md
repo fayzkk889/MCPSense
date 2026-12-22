@@ -13,7 +13,18 @@ Restart your AI apps. That is the whole setup. MCPSense connects to every AI app
 
 **Claude Code** calls the connected MCPSense MCP server before and after each action, through hooks that `mcpsense install` adds to `~/.claude/settings.json`. This covers Claude Code's own commands, web pages, file reads and edits as well as every MCP server, local or remote. No process is started per action. It needs Claude Code 2.1.118 or newer.
 
-**Other apps** (Claude Desktop, Cursor, VS Code, Copilot CLI, Cline, Windsurf, Gemini CLI, Codex, OpenCode, Zed) cannot call an MCP server before their own tools. There, MCPSense runs in front of each local MCP server and checks all of its traffic.
+**Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor and OpenCode** run MCPSense before and after each action, through the hooks each of them offers. `mcpsense install` adds these to the agent's user settings (for OpenCode, a small plugin file). This covers their own commands, web pages, file reads and edits as well as MCP tools. Each check takes about half a second.
+
+| Agent | What to know |
+|---|---|
+| Codex | Codex ignores new hooks until you approve them: type `/hooks` in Codex and approve the MCPSense entries. MCPSense never does this for you, and `mcpsense status` says when it is still missing. Codex's hosted web search cannot be checked |
+| Cursor | An attack inside the output of Cursor's own tools cannot be removed; the assistant is warned and harmful actions are still blocked. MCP results are cleaned. Built from Cursor's documentation and not yet tested in the Cursor app |
+| Copilot | VS Code's Copilot sessions read the same hooks, according to its documentation; tested in Copilot CLI |
+| OpenCode | The first start after installing can take a few minutes, because OpenCode downloads its own plugin files once |
+
+CI runs the real Codex, Gemini CLI, Qwen Code, Copilot CLI and OpenCode programs on Windows, macOS and Linux with a scripted model that always tries the attack: it succeeds without MCPSense and is blocked with it.
+
+**Other apps** (Claude Desktop, VS Code, Cline, Windsurf, Zed): MCPSense runs in front of each local MCP server and checks all of its traffic. Their own tools and remote servers are not checked. In every app above, local servers get this second layer too.
 
 ## What it blocks
 
