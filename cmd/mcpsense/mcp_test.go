@@ -233,6 +233,52 @@ func TestMCPInstallDetectsAppsAndFollowsClaudeProjects(t *testing.T) {
 	}
 }
 
+// An older mcpsense entry in one Claude Desktop settings file (for example the
+// unused %APPDATA%\Claude copy left by 0.5.1) must not stop setup from adding
+// MCPSense to the packaged copy the app actually reads.
+func TestMCPInstallContinuesPastStaleEntryInOneSettingsFile(t *testing.T) {
+	directory := t.TempDir()
+	stale := filepath.Join(directory, "stale", "claude_desktop_config.json")
+	active := filepath.Join(directory, "active", "claude_desktop_config.json")
+	for path, body := range map[string]string{
+		stale:  `{"mcpServers":{"mcpsense":{"command":"old","args":["mcp","serve","--root","elsewhere"]}}}`,
+		active: `{"mcpServers":{"lore":{"command":"lore"}},"preferences":{"keep":true}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := map[string]interface{}{"command": "node", "args": []string{"mcp", "serve", "--root", directory}}
+	output := &strings.Builder{}
+	err := writeMCPConfigs(output, []string{stale, active}, "mcpServers", entry, false, false)
+	if err == nil || !strings.Contains(err.Error(), "--replace") || !strings.Contains(err.Error(), stale) || strings.Contains(err.Error(), active) {
+		t.Fatal("only the stale file should be reported, with the remedy", err)
+	}
+	if !strings.Contains(output.String(), "Configured MCPSense") {
+		t.Fatal("the active file must still be configured", output.String())
+	}
+	var document struct {
+		MCPServers  map[string]json.RawMessage `json:"mcpServers"`
+		Preferences map[string]bool            `json:"preferences"`
+	}
+	body, err := os.ReadFile(active)
+	if err != nil || json.Unmarshal(body, &document) != nil || document.MCPServers["mcpsense"] == nil || document.MCPServers["lore"] == nil || !document.Preferences["keep"] {
+		t.Fatal("active settings must gain mcpsense and keep everything else", string(body), err)
+	}
+	if body, err := os.ReadFile(stale); err != nil || !strings.Contains(string(body), `"old"`) {
+		t.Fatal("the stale entry must be preserved without --replace", string(body), err)
+	}
+	if err := writeMCPConfigs(&strings.Builder{}, []string{stale, active}, "mcpServers", entry, false, true); err != nil {
+		t.Fatal("--replace must update the stale file", err)
+	}
+	if body, err := os.ReadFile(stale); err != nil || strings.Contains(string(body), `"old"`) {
+		t.Fatal(string(body), err)
+	}
+}
+
 func TestClaudeDesktopCoversPackagedWindowsSettings(t *testing.T) {
 	home := isolateMCPClients(t)
 	setup := mcpSetup{root: home}

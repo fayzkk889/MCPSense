@@ -107,6 +107,23 @@ async function main() {
   const fromNpx = fs.readFileSync(path.join(home, '.cursor', 'mcp.json'), 'utf8');
   assert.ok(!fromNpx.includes('_npx'));
   await connect(JSON.parse(fromNpx).mcpServers.mcpsense, home, {}, project);
+
+  // Upgrade from 0.5.1, which wrote only %APPDATA%\Claude. That stale entry must
+  // not stop setup from reaching the packaged copy the app actually reads.
+  if (windows) {
+    const [active, packaged, roaming] = desktop.map(d => path.join(d, 'claude_desktop_config.json'));
+    fs.writeFileSync(roaming, '{"mcpServers":{"mcpsense":{"command":"node","args":["old","mcp","serve","--root","elsewhere"]}}}');
+    fs.writeFileSync(active, '{"mcpServers":{"other":{"command":"keep"}},"preferences":{"keep":true}}');
+    fs.rmSync(packaged);
+    const upgrade = cli(['mcp', 'install', '--client', 'claude-desktop']);
+    assert.equal(upgrade.status, 2, upgrade.stdout + upgrade.stderr); assert.match(upgrade.stdout + upgrade.stderr, /--replace/);
+    const settings = JSON.parse(fs.readFileSync(active, 'utf8'));
+    assert.equal(settings.mcpServers.other.command, 'keep'); assert.equal(settings.preferences.keep, true);
+    await connect(settings.mcpServers.mcpsense, home, {}, project);
+    assert.ok(JSON.parse(fs.readFileSync(packaged, 'utf8')).mcpServers.mcpsense);
+    assert.ok(fs.readFileSync(roaming, 'utf8').includes('elsewhere'), 'stale entry must be kept without --replace');
+    console.log('ok  upgrade from 0.5.1 reaches packaged Claude Desktop settings');
+  }
   console.log(`PASS: onboarding on ${process.platform}/${process.arch}, Node ${process.version}, MCPSense ${version}`);
 }
 main().then(() => fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 10, retryDelay: 200}), error => { console.error(error); console.error('Kept for inspection: ' + tmp); process.exitCode = 1; });
