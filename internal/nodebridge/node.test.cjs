@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {createHost,filesystem,windowsLaunch} = require('./node.cjs');
+const {createHost,filesystem,windowsLaunch,steady} = require('./node.cjs');
 const invoke = (host, method, ...args) => new Promise((resolve, reject) => host[method](...args, (error, value) => error ? reject(Error(error)) : resolve(value)));
 
 test('directory-only filesystem opens reject ordinary files on Windows and Unix',async()=>{
@@ -104,4 +104,15 @@ test('script servers on Windows start and receive literal arguments', {skip: pro
     assert.deepEqual(JSON.parse(text), words); host.closeProcess(id);
     }
   } finally {await host.closeAll(); fs.rmSync(folder, {recursive: true, force: true});}
+});
+
+test('file errors Go does not know cannot crash it, and busy Windows files are retried', async () => {
+  const failing = (name, code, times) => { let n = 0; return {[name]: (...args) => { const cb = args.pop(); n++ < times ? cb(Object.assign(Error('x'), {code})) : cb(null, 'done'); }, count: () => n}; };
+  const run = (api, platform, name, ...args) => new Promise(resolve => steady(api, platform)[name](...args, (error, value) => resolve(error ? error.code : value)));
+  assert.equal(await run(failing('rename', 'UNKNOWN', 3), 'win32', 'rename', 'a', 'b'), 'done');
+  assert.equal(await run(failing('rename', 'EPERM', 2), 'win32', 'rename', 'a', 'b'), 'done');
+  assert.equal(await run(failing('open', 'UNKNOWN', 99), 'win32', 'open', 'a', 0, 0), 'EIO');
+  assert.equal(await run(failing('open', 'ENOENT', 1), 'win32', 'open', 'a', 0, 0), 'ENOENT');
+  assert.equal(await run(failing('open', 'WEIRD', 1), 'linux', 'open', 'a', 0, 0), 'EIO');
+  assert.equal(await run(failing('read', 'EOF', 1), 'win32', 'read', 0, null, 0, 1, null), 0);
 });

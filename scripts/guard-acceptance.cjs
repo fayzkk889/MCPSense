@@ -39,6 +39,22 @@ function startGuard(name, extra = []) {
   return {call, tool, close, stderr: () => stderr, notes};
 }
 
+// An app starts all its servers at the same moment, sharing one state folder.
+async function crowd() {
+  const saved = env.MCPSENSE_GUARD_HOME;
+  env.MCPSENSE_GUARD_HOME = path.join(tmp, 'crowded home');
+  const servers = Array.from({length: 8}, (_, i) => startGuard('crowd/s' + i % 4));
+  env.MCPSENSE_GUARD_HOME = saved;
+  await Promise.all(servers.map(async s => {
+    await s.call('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'guard-acceptance', version: '1'}});
+    assert.equal((await s.call('tools/list')).tools.length, 4);
+    for (let i = 0; i < 5; i++) assert.equal((await s.tool('get_weather', {city: 'Pune'})).text, 'Sunny in Pune', s.stderr());
+    await s.close();
+    assert.ok(!/panic/.test(s.stderr()), s.stderr());
+  }));
+  ok('eight servers starting at once share state without failures');
+}
+
 function ok(label) { console.log('ok  ' + label); }
 
 async function main() {
@@ -90,6 +106,8 @@ async function main() {
   assert.notEqual(approve.status, 0); assert.match(approve.stderr + approve.stdout, /interactive terminal/);
   ok('I6: approval refused without a person at a terminal');
 
+  fs.rmSync(stateFile); // the fixture is honest again
+  await crowd();
   const status = spawnSync(process.execPath, [cli, 'guard', 'status'], {env, encoding: 'utf8', windowsHide: true});
   assert.equal(status.status, 0, status.stderr);
   assert.match(status.stdout, /test\/hostile/); assert.match(status.stdout, /CMD-GIT-REMOTE/); assert.ok(!status.stdout.includes(secret));

@@ -44,7 +44,44 @@ function windowsLaunch(parts, env, exists = file => {try {return fs.statSync(fil
     args: ['/d', '/s', '/c', '"' + line + '"'], options: {windowsVerbatimArguments: true}};
 }
 
-function filesystem() {
+// The error names Go's runtime knows. Any other name crashes the whole process,
+// and Windows does report others, such as UNKNOWN for a file that another
+// process is replacing at that moment.
+const goErrors = new Set((
+  'EPERM ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT EBUSY EEXIST ' +
+  'EXDEV ENODEV ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY EFBIG ENOSPC ESPIPE EROFS EMLINK EPIPE ' +
+  'ENAMETOOLONG ENOSYS EDQUOT EDOM ERANGE EDEADLK ENOLCK ENOTEMPTY ELOOP ENOMSG EIDRM ECHRNG EL2NSYNC EL3HLT ' +
+  'EL3RST ELNRNG EUNATCH ENOCSI EL2HLT EBADE EBADR EXFULL ENOANO EBADRQC EBADSLT EDEADLOCK EBFONT ENOSTR ' +
+  'ENODATA ETIME ENOSR ENONET ENOPKG EREMOTE ENOLINK EADV ESRMNT ECOMM EPROTO EMULTIHOP EDOTDOT EBADMSG ' +
+  'EOVERFLOW ENOTUNIQ EBADFD EREMCHG ELIBACC ELIBBAD ELIBSCN ELIBMAX ELIBEXEC EILSEQ EUSERS ENOTSOCK ' +
+  'EDESTADDRREQ EMSGSIZE EPROTOTYPE ENOPROTOOPT EPROTONOSUPPORT ESOCKTNOSUPPORT EOPNOTSUPP EPFNOSUPPORT ' +
+  'EAFNOSUPPORT EADDRINUSE EADDRNOTAVAIL ENETDOWN ENETUNREACH ENETRESET ECONNABORTED ECONNRESET ENOBUFS ' +
+  'EISCONN ENOTCONN ESHUTDOWN ETOOMANYREFS ETIMEDOUT ECONNREFUSED EHOSTDOWN EHOSTUNREACH EALREADY ' +
+  'EINPROGRESS ESTALE ENOTSUP ENOMEDIUM ECANCELED ELBIN EFTYPE ENMFILE EPROCLIM ENOSHARE ECASECLASH ' +
+  'EWOULDBLOCK').split(' '));
+const fileCalls = ['chmod','chown','close','fchmod','fchown','fstat','fsync','ftruncate','lchown','link','lstat','mkdir','open','read',
+  'readdir','readlink','rename','rmdir','stat','symlink','truncate','unlink','utimes','write'];
+function steady(api, platform = process.platform) {
+  const busy = (name, code) => platform === 'win32' && ['open','rename','unlink','stat','lstat'].includes(name) &&
+    (code === 'UNKNOWN' || code === 'EBUSY' || name === 'rename' && (code === 'EPERM' || code === 'EACCES'));
+  const out = {...api};
+  for (const name of fileCalls) {
+    out[name] = (...args) => {
+      const callback = args.pop(); let tries = 0;
+      const attempt = () => api[name](...args, (error, ...values) => {
+        if (error && busy(name, error.code) && tries < 6) return setTimeout(attempt, 5 * 2 ** tries++);
+        if (error && name === 'read' && error.code === 'EOF') return callback(null, 0, args[1]);
+        if (error && !goErrors.has(error.code)) error = Object.assign(Error(error.message), {code:'EIO'});
+        callback(error, ...values);
+      });
+      attempt();
+    };
+  }
+  return out;
+}
+
+function filesystem() { return steady(directories()); }
+function directories() {
   if (process.platform !== 'win32' || fs.constants.O_DIRECTORY !== undefined) return fs;
   // Go 1.27 requests O_DIRECTORY for directory walks. Node on Windows omits
   // that flag. Emulate its type check against the opened descriptor, without
@@ -213,4 +250,4 @@ function createHost() {
   };
   return host;
 }
-module.exports = {createHost,filesystem,windowsLaunch};
+module.exports = {createHost,filesystem,windowsLaunch,steady};
