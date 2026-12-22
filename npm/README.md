@@ -1,5 +1,17 @@
 # mcpsense npm CLI
 
+## Protect your AI apps
+
+You need [Node.js 22 or newer](https://nodejs.org/en/download). The command is the same on Windows, macOS and Linux and needs no administrator rights (MCPSense 0.5.2 or newer):
+
+```sh
+npx mcpsense@latest install
+```
+
+Then restart your AI apps and work as usual. It finds Claude Code, Claude Desktop, Cursor, Codex, Copilot, VS Code, Gemini CLI and others, keeps your servers, and blocks attacks by itself. `npx mcpsense status` shows what it blocked; `npx mcpsense uninstall` undoes it. [What it covers and its limits](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md).
+
+## Scan from the command line
+
 MIT-licensed MCPSense CLI requiring Node.js 22+ and npm. This package uses WebAssembly delivery; versions before 0.4.0 used a native executable. Check `mcpsense version` for the installed version, or `mcpsense version --check` to compare the published npm and GitHub channels. Release status and known limitations are recorded in the repository README and release notes; a source push does not update the public package.
 
 Install a published version:
@@ -28,7 +40,5 @@ The CLI preserves literal arguments and exit status. Explicit local-server scans
 Directory inspection does not execute MCP commands. Live local startup requires --allow-exec. Offline prohibits scanner networking and local server execution; installing/building the package itself may need network access.
 
 Full behavior, protocol limits, report privacy and remediation verification are documented in the [repository README](https://github.com/fayzkk889/MCPSense#readme). Website deployment is not part of this checkout.
-
-Run `mcpsense install` to connect every AI app you use and [block attacks automatically](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md); `mcpsense uninstall` undoes it.
 
 This package is also a local MCP server. From the project you want to inspect, run `mcpsense mcp install`. It connects Claude Code, Claude Desktop, Cursor, Codex and Copilot when they are installed; use `--client vscode` or `--client opencode` for those editors. Then restart the app (fully quit Claude Desktop). It defaults to offline, read-only inspection within the selected root. See the [MCP guide](https://github.com/fayzkk889/MCPSense/blob/main/docs/mcp.md) for permissions, generic configuration and the shared CLI/MCP update lifecycle. Run `mcpsense update`, then restart the connection to load an installed update in both interfaces.

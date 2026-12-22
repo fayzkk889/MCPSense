@@ -86,7 +86,8 @@ func sharedStatus() string {
 		return "Protection state is unreadable. Run mcpsense status in a terminal."
 	}
 	hooks := strings.HasPrefix(claudeProtection(), "protected")
-	servers, _ := store.ListServers()
+	known, _ := store.ListServers()
+	servers, open := currentServers(known)
 	if !hooks && len(servers) == 0 {
 		return "Automatic protection is not set up yet. Run: mcpsense install"
 	}
@@ -100,6 +101,9 @@ func sharedStatus() string {
 			names = append(names, server.Name)
 		}
 		parts = append(parts, "Protected MCP servers: "+strings.Join(names, ", ")+".")
+	}
+	if len(open) > 0 {
+		parts = append(parts, "Not protected: "+strings.Join(open, ", ")+". Run mcpsense install to protect them.")
 	}
 	records, _ := store.RecentAudit(400)
 	blocked, latest := 0, time.Time{}
@@ -372,7 +376,7 @@ func installCmd() *cobra.Command {
 				}
 			}
 		}
-		fmt.Fprintln(out, "\nRestart these apps, then work as usual. MCPSense blocks attacks by itself; there is nothing to approve.\nSee what it blocked: mcpsense status     Undo everything: mcpsense uninstall")
+		fmt.Fprintf(out, "\nRestart these apps, then work as usual. MCPSense blocks attacks by itself; there is nothing to approve.\nSee what it blocked: %[1]s status     Undo everything: %[1]s uninstall\n", typed())
 		if problems > 0 {
 			return fmt.Errorf("%d %s could not be connected", problems, plural(problems, "app"))
 		}
@@ -403,6 +407,20 @@ func connectTarget(setup mcpSetup, out io.Writer, t guardTarget) error {
 	return writeMCPConfigs(out, []string{t.Path}, t.Key, entry, false, false, true)
 }
 
+// typed is how this user runs MCPSense. The copy that npx puts in the user's
+// own folder, when npm's global folder needs an administrator, is not on PATH.
+func typed() string {
+	if ownCopy() {
+		return "npx mcpsense"
+	}
+	return "mcpsense"
+}
+
+func ownCopy() bool {
+	_, args, _, err := mcpLaunchInfo()
+	return err == nil && len(args) > 0 && strings.Contains(filepath.ToSlash(args[0]), "/.mcpsense/app/")
+}
+
 func uninstallCmd() *cobra.Command {
 	return &cobra.Command{Use: "uninstall", Short: "Remove MCPSense and its protection from your AI apps, keeping everything else", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		out := cmd.OutOrStdout()
@@ -415,7 +433,11 @@ func uninstallCmd() *cobra.Command {
 		if err := guardServers(out, guardRequest{remove: true, root: ".", quiet: true}); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Restart your AI apps. To remove the program too: npm uninstall -g mcpsense")
+		remove := "npm uninstall -g mcpsense"
+		if ownCopy() {
+			remove = "delete the folder " + filepath.Join(guardHome(), ".mcpsense")
+		}
+		fmt.Fprintln(out, "Restart your AI apps. To remove the program too: "+remove)
 		return hookErr
 	}}
 }

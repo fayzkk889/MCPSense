@@ -203,9 +203,13 @@ func guardStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			servers, open := currentServers(servers)
 			fmt.Fprintf(out, "Protected MCP servers: %d\n", len(servers))
 			for _, s := range servers {
 				fmt.Fprintf(out, "  %-40s %d tools\n", s.Name, len(s.Tools))
+			}
+			if len(open) > 0 {
+				fmt.Fprintf(out, "Not protected: %s\n  Run mcpsense install to protect them. Some apps restore their own built-in servers when they restart.\n", strings.Join(open, ", "))
 			}
 			pending, err := store.ListPending()
 			if err != nil {

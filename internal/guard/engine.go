@@ -209,9 +209,7 @@ func (e *Engine) definitionPoisoned(def toolDefinition) string {
 	// This scan understands "never include API keys". A plain word search does
 	// not, and it hid tools of popular servers such as Context7.
 	for _, m := range engine.ScanToolDescription(described) {
-		// BND-003 (a result that contradicts a failure) is a hint for a person
-		// reading a scan, not a reason to take a tool away.
-		if (m.Severity == "critical" || m.Severity == "high") && m.PatternID != "BND-003" {
+		if m.Severity == "critical" || m.Severity == "high" {
 			return strings.ToLower(m.PatternName)
 		}
 	}

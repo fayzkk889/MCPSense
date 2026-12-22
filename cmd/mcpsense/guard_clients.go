@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/fayzkk889/MCPSense/internal/guard"
 )
 
 // guardTarget is one settings file that can hold MCP servers, in one of the
@@ -120,4 +122,54 @@ func genericTarget(path string) guardTarget {
 		t.Format, t.Key = "toml", "mcp_servers"
 	}
 	return t
+}
+
+// currentServers compares what MCPSense has seen with what the apps' settings
+// say now. An app can rewrite its settings and drop the protection, so memory
+// alone is not proof. It returns the servers protected today and the local
+// ones that are not.
+func currentServers(known []*guard.ServerPins) (protected []*guard.ServerPins, open []string) {
+	_, _, platform, err := mcpLaunchInfo()
+	if err != nil {
+		return known, nil
+	}
+	targets, err := guardTargets("", ".", platform)
+	if err != nil {
+		return known, nil
+	}
+	now, unread := map[string]bool{}, map[string]bool{}
+	for _, t := range targets {
+		if t.Scope != "" {
+			continue
+		}
+		_, _, err := editServerConfig(t, func(scope, server string, l launch) (*launch, string) {
+			if at := guardedAt(l.Args); at >= 0 {
+				for i := 0; i+1 < at; i++ {
+					if l.Args[i] == "--name" {
+						now[l.Args[i+1]] = true
+					}
+				}
+			} else if _, note := wrapLaunch("mcpsense", nil, "x", "", server, l); !strings.Contains(note, "MCPSense itself") {
+				if name := t.Client + "/" + scopeName(scope, server); !contains(open, name) {
+					open = append(open, name)
+				}
+			}
+			return nil, ""
+		})
+		if err != nil {
+			unread[t.Client] = true
+		}
+	}
+	apps := map[string]bool{}
+	for _, c := range guardCandidates(".", platform) {
+		apps[c.Client] = true
+	}
+	for _, s := range known {
+		app, rest, _ := strings.Cut(s.Name, "/")
+		// Servers wrapped by hand or in project files are not in these settings.
+		if now[s.Name] || !apps[app] || unread[app] || strings.HasPrefix(rest, "project ") {
+			protected = append(protected, s)
+		}
+	}
+	return protected, open
 }

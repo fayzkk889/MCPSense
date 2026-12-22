@@ -86,6 +86,20 @@ async function main() {
   shell(mcpsense, ['uninstall']);
   assert.deepEqual(json(claude), before.claude); assert.deepEqual(json(cursor), before.cursor);
   console.log('ok  uninstall restores the original settings');
+
+  if (windows || process.getuid() === 0) return; // the global folder is always writable there
+  const locked = path.join(tmp, 'locked'), npxRun = (...args) => shell('npm', ['exec', '--yes', '--package=' + path.join(tmp, tarball), '--', 'mcpsense', ...args]);
+  fs.mkdirSync(path.join(locked, 'lib', 'node_modules'), {recursive: true}); fs.mkdirSync(path.join(locked, 'bin'));
+  for (const d of ['lib/node_modules', 'lib', 'bin', '']) fs.chmodSync(path.join(locked, d), 0o555);
+  env.npm_config_prefix = locked;
+  try {
+    assert.match(npxRun('install'), /npx mcpsense status/);
+    const entry = json(cursor).mcpServers.memory; assert.ok(entry.args[0].startsWith(path.join(home, '.mcpsense', 'app')), entry.args[0]);
+    const server = await start('memory', entry); assert.ok(server.tools.includes('read_graph')); await server.stop();
+    npxRun('install'); assert.match(npxRun('status'), /cursor\/memory/);
+    npxRun('uninstall'); assert.deepEqual(json(claude), before.claude); assert.deepEqual(json(cursor), before.cursor);
+  } finally { for (const d of ['', 'lib', 'bin', 'lib/node_modules']) fs.chmodSync(path.join(locked, d), 0o755); }
+  console.log('ok  npx mcpsense install works without administrator rights');
 }
 const started = Date.now();
 main().then(() => console.log(`PASS: real MCP servers on ${process.platform}/${process.arch}, Node ${process.version}, ${Math.round((Date.now() - started) / 1000)}s`),

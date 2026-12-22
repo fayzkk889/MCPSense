@@ -120,6 +120,12 @@ async function main() {
   assert.match(shared, /^Claude Code is protected .*Blocked in the last 24 hours: \d+/); assert.ok(!shared.includes(secret));
   await new Promise(resolve => { other.child.once('exit', resolve); other.child.stdin.end(); });
   await new Promise(resolve => { child.once('exit', resolve); child.stdin.end(); });
+  // An app may rewrite its settings and drop the protection. Status must say so.
+  const wrapped = fs.readFileSync(files.cursor, 'utf8');
+  fs.writeFileSync(files.cursor, JSON.stringify(originals.cursor));
+  assert.match(run('status').stdout, /Not protected: cursor\/files\n/);
+  fs.writeFileSync(files.cursor, wrapped);
+  assert.ok(!/Not protected/.test(run('status').stdout));
   const shown = run('status');
   assert.equal(shown.status, 0); assert.match(shown.stdout, /CMD-FETCH-EXEC/); assert.ok(!shown.stdout.includes(secret));
   const state = fs.readdirSync(env.MCPSENSE_GUARD_HOME, {recursive: true, withFileTypes: true}).filter(e => e.isFile()).map(e => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8')).join('');

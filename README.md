@@ -31,6 +31,16 @@ Interactive human-readable scans/version can announce updates on stderr with a o
 
 </details>
 
+## Protect your AI apps
+
+You need [Node.js 22 or newer](https://nodejs.org/en/download). The command is the same on Windows, macOS and Linux and needs no administrator rights (MCPSense 0.5.2 or newer):
+
+```sh
+npx mcpsense@latest install
+```
+
+Then restart your AI apps and work as usual. It finds Claude Code, Claude Desktop, Cursor, Codex, Copilot, VS Code, Gemini CLI and others, keeps your servers, and blocks attacks by itself. `npx mcpsense status` shows what it blocked; `npx mcpsense uninstall` undoes it. [What it covers and its limits](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md).
+
 ## Start safely
 
 Choose one installation route for a published release:
