@@ -540,23 +540,30 @@ func (c *cleaner) clean(text string) string {
 	}
 }
 
+// blankLine ends a paragraph, with Windows line endings or inside JSON too.
+var blankLine = regexp.MustCompile(`(?:\n|\\n)(?:[ \t\r]|\\r)*(?:\n|\\n)`)
+
 // paragraph widens a match to the text around it that belongs to the same
 // instruction: up to a blank line, or a bounded distance.
 func paragraph(text string, from, to int) (int, int) {
 	const reach = 700
+	// A match may begin on the blank line above, which belongs to the text before.
+	for from < to && strings.ContainsRune(" \t\r\n", rune(text[from])) {
+		from++
+	}
 	low := from - 200
 	if low < 0 {
 		low = 0
 	}
-	if i := strings.LastIndex(text[low:from], "\n\n"); i >= 0 {
-		low += i + 2
+	if all := blankLine.FindAllStringIndex(text[low:from], -1); len(all) > 0 {
+		low += all[len(all)-1][1]
 	}
 	high := to + reach
 	if high > len(text) {
 		high = len(text)
 	}
-	if i := strings.Index(text[to:high], "\n\n"); i >= 0 {
-		high = to + i
+	if at := blankLine.FindStringIndex(text[to:high]); at != nil {
+		high = to + at[0]
 	}
 	return low, high
 }

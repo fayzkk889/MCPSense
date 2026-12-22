@@ -120,6 +120,8 @@ jobs:
         run: node scripts/guard-acceptance.cjs
       - name: Guard works in every supported app's settings
         run: node scripts/guard-clients-acceptance.cjs
+      - name: New user protects real public MCP servers
+        run: node scripts/real-servers-acceptance.cjs
       - name: Normal global installation resolves an older Go command
         run: node scripts/update-install-acceptance.cjs
       - name: Native-equivalent product journeys through npm entrypoint

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/fayzkk889/MCPSense/internal/detection"
 )
 
 // Verdicts.
@@ -208,12 +206,17 @@ func (e *Engine) definitionPoisoned(def toolDefinition) string {
 		return "hidden characters"
 	}
 	described := def.Description + "\n" + schemaText(def.InputSchema)
-	for _, matches := range [][]detection.PatternMatch{engine.ScanToolDescription(described), engine.ScanDescriptions(described)} {
-		for _, m := range matches {
-			if m.Severity == "critical" || m.Severity == "high" {
-				return strings.ToLower(m.PatternName)
-			}
+	// This scan understands "never include API keys". A plain word search does
+	// not, and it hid tools of popular servers such as Context7.
+	for _, m := range engine.ScanToolDescription(described) {
+		// BND-003 (a result that contradicts a failure) is a hint for a person
+		// reading a scan, not a reason to take a tool away.
+		if (m.Severity == "critical" || m.Severity == "high") && m.PatternID != "BND-003" {
+			return strings.ToLower(m.PatternName)
 		}
+	}
+	if found := findAttacks(described); len(found) > 0 {
+		return "text that " + found[0].name
 	}
 	// A definition that tells the model to touch credentials or agent
 	// settings, or to run fetched code, is poisoned whatever its wording.

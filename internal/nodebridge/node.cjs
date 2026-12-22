@@ -9,6 +9,41 @@ const http = require('http');
 const https = require('https');
 const {spawn} = require('child_process');
 
+// windowsLaunch finds a command the way AI apps do on Windows, where npx, uvx
+// and most installed tools are .cmd scripts that only cmd.exe can start. Real
+// programs still start directly. Arguments are quoted for the program and for
+// cmd.exe, so they reach the script unchanged. The current folder is never searched, so a project cannot plant its own npx.
+function windowsLaunch(parts, env, exists = file => {try {return fs.statSync(file).isFile();} catch {return false;}}) {
+  const direct = {file: parts[0], args: parts.slice(1), options: {}};
+  const value = name => {const key = Object.keys(env).find(k => k.toUpperCase() === name); return key ? env[key] : '';};
+  const extensions = (value('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const named = /[\\/]/.test(parts[0]);
+  const folders = named ? [''] : value('PATH').split(';').map(f => f.replace(/^"|"$/g, '')).filter(f => path.win32.isAbsolute(f));
+  const endings = path.win32.extname(parts[0]) ? ['', ...extensions] : extensions;
+  let found = '';
+  for (const folder of folders) {
+    for (const ending of endings) {
+      const file = (folder ? path.win32.join(folder, parts[0]) : parts[0]) + ending;
+      if (exists(file)) {found = file; break;}
+    }
+    if (found) break;
+  }
+  if (!/\.(cmd|bat)$/i.test(found)) return found ? {...direct, file: found} : direct;
+  if (parts.some(p => /[\r\n]/.test(p))) throw Error('a script argument cannot contain a line break');
+  const meta = /([()\][%!^"`<>&|;, *?])/g;
+  // The script expands its arguments and cmd.exe reads them again. Quoted text
+  // survives that, unless an argument has a quote of its own.
+  const nested = parts.slice(1).some(p => p.includes('"'));
+  const quote = arg => {
+    let text = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"';
+    text = text.replace(meta, '^$1');
+    return nested ? text.replace(meta, '^$1') : text;
+  };
+  const line = [path.win32.normalize(found).replace(meta, '^$1'), ...parts.slice(1).map(quote)].join(' ');
+  return {file: path.win32.join(value('SYSTEMROOT') || 'C:\\Windows', 'System32', 'cmd.exe'),
+    args: ['/d', '/s', '/c', '"' + line + '"'], options: {windowsVerbatimArguments: true}};
+}
+
 function filesystem() {
   if (process.platform !== 'win32' || fs.constants.O_DIRECTORY !== undefined) return fs;
   // Go 1.27 requests O_DIRECTORY for directory walks. Node on Windows omits
@@ -149,7 +184,8 @@ function createHost() {
           }
         }
         const guarded = childEnv !== undefined;
-        child = spawn(parts[0], parts.slice(1), {shell:false, windowsHide:true, detached:process.platform!=='win32', env:childEnv, stdio:['pipe','pipe', guarded ? 'inherit' : 'pipe']});
+        const launch = guarded && process.platform === 'win32' ? windowsLaunch(parts, childEnv) : {file: parts[0], args: parts.slice(1), options: {}};
+        child = spawn(launch.file, launch.args, {...launch.options, shell:false, windowsHide:true, detached:process.platform!=='win32', env:childEnv, stdio:['pipe','pipe', guarded ? 'inherit' : 'pipe']});
         id = next++; processes.set(id, child);
         const output = stream(child.stdout);
         if (child.stderr) child.stderr.on('data', () => {}); // drain without retaining or exporting server logs
@@ -177,4 +213,4 @@ function createHost() {
   };
   return host;
 }
-module.exports = {createHost,filesystem};
+module.exports = {createHost,filesystem,windowsLaunch};
