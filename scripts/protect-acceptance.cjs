@@ -112,7 +112,11 @@ async function main() {
   const other = connect();
   await other.call('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'chat', version: '1'}});
   other.child.stdin.write(JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}) + '\n');
-  const shared = (await other.call('tools/call', {name: 'mcpsense_status', arguments: {}})).structuredContent.protection;
+  const statusResult = await other.call('tools/call', {name: 'mcpsense_status', arguments: {}});
+  const shared = statusResult.structuredContent.protection;
+  // Some apps pass only the text on, so it must carry the same facts.
+  for (const part of [shared, statusResult.structuredContent.root, 'Scan permissions: network off', 'Scan modes: static'])
+    assert.ok(statusResult.content[0].text.includes(part), part);
   assert.match(shared, /^Claude Code is protected .*Blocked in the last 24 hours: \d+/); assert.ok(!shared.includes(secret));
   await new Promise(resolve => { other.child.once('exit', resolve); other.child.stdin.end(); });
   await new Promise(resolve => { child.once('exit', resolve); child.stdin.end(); });

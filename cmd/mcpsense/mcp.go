@@ -144,6 +144,19 @@ func mcpTools(policy mcpPolicy) []mcpserver.Tool {
 	return tools
 }
 
+// describe repeats the structured status as text: some apps show the assistant
+// only the text of a result.
+func (p mcpPolicy) describe() string {
+	state := func(on bool) string {
+		if on {
+			return "on"
+		}
+		return "off"
+	}
+	return fmt.Sprintf("Scan folder: %s\nScan permissions: network %s, starting servers %s, private network %s, writing files %s\nScan modes: %s",
+		p.Root, state(p.Network), state(p.Exec), state(p.Private), state(p.Write), strings.Join(scanModeNames(), ", "))
+}
+
 type mcpScanArgs struct {
 	Target          string   `json:"target"`
 	Mode            string   `json:"mode"`
@@ -199,7 +212,7 @@ func (p mcpPolicy) operation(ctx context.Context, name string, args json.RawMess
 		}
 		switch name {
 		case "mcpsense_status":
-			return mcpserver.TextResult("MCPSense "+version+". Select a target inside the approved root and call mcpsense_scan. Configurations and findings shared with this host can be processed by its model provider. "+protectionStatus(),
+			return mcpserver.TextResult("MCPSense "+version+". "+protectionStatus()+"\n"+p.describe()+"\nTo scan, select a target inside that folder and call mcpsense_scan. Configurations and findings shared with this host can be processed by its model provider.",
 				map[string]interface{}{"version": version, "engine": "same_installed_cli", "root": p.Root, "allow_network": p.Network, "allow_exec": p.Exec, "allow_private_network": p.Private, "allow_write": p.Write,
 					"protection": protectionStatus(), "modes": scanModeNames()}), nil
 		case "mcpsense_checks":
