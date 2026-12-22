@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -187,23 +189,8 @@ func (s mcpSetup) install(cmd *cobra.Command, client string) error {
 		}
 	}
 	out := cmd.OutOrStdout()
-	for _, config := range configs {
-		config, err = nodebridge.Abs(config)
-		if err != nil {
-			return err
-		}
-		backup, changed, err := installMCPConfig(config, key, entry, client == "codex", s.replace)
-		if err != nil {
-			return fmt.Errorf("%s: %w", config, err)
-		}
-		if changed {
-			fmt.Fprintf(out, "Configured MCPSense %s in %s\n", version, config)
-		} else {
-			fmt.Fprintf(out, "MCPSense already has this configuration in %s\n", config)
-		}
-		if backup != "" {
-			fmt.Fprintf(out, "Original configuration backup: %s\n", backup)
-		}
+	if err := writeMCPConfigs(out, configs, key, entry, client == "codex", s.replace); err != nil {
+		return err
 	}
 	if s.followsProject(client) {
 		fmt.Fprintln(out, "Approved project: whichever project you open in Claude Code")
@@ -220,6 +207,40 @@ func (s mcpSetup) install(cmd *cobra.Command, client string) error {
 		fmt.Fprintln(out, "Next: fully quit Claude Desktop (tray or menu bar icon, then Quit), reopen it, then ask it to run mcpsense_status.")
 	default:
 		fmt.Fprintln(out, "Next: restart the client, approve the mcpsense connection if prompted, then ask it to run mcpsense_status.")
+	}
+	return nil
+}
+
+// writeMCPConfigs installs the entry in every settings file of one client. A
+// file that cannot be updated, such as one holding an older mcpsense entry,
+// must not stop the others: packaged Claude Desktop reads only one of several
+// candidate files, and an earlier one may still hold a previous setup.
+func writeMCPConfigs(out io.Writer, configs []string, key string, entry map[string]interface{}, isTOML, replace bool) error {
+	failures := []string{}
+	for _, config := range configs {
+		config, err := nodebridge.Abs(config)
+		if err != nil {
+			return err
+		}
+		backup, changed, err := installMCPConfig(config, key, entry, isTOML, replace)
+		switch {
+		case err != nil:
+			fmt.Fprintf(out, "Not changed: %s\n", config)
+			failures = append(failures, fmt.Sprintf("%s: %v", config, err))
+		case changed:
+			fmt.Fprintf(out, "Configured MCPSense %s in %s\n", version, config)
+		default:
+			fmt.Fprintf(out, "MCPSense already has this configuration in %s\n", config)
+		}
+		if backup != "" {
+			fmt.Fprintf(out, "Original configuration backup: %s\n", backup)
+		}
+	}
+	if len(failures) == 1 {
+		return errors.New(failures[0])
+	}
+	if len(failures) > 1 {
+		return fmt.Errorf("%d settings files were not changed:\n  %s", len(failures), strings.Join(failures, "\n  "))
 	}
 	return nil
 }
