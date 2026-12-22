@@ -232,7 +232,7 @@ func TestNothingMakesTheEngineFail(t *testing.T) {
 		start := time.Now()
 		bash(p, text)
 		pre(p, "WebFetch", map[string]interface{}{"url": "https://a.sample.net/?q=" + text})
-		if d := time.Since(start); d > 3*time.Second {
+		if d := time.Since(start); d > 3*time.Second && !underRace {
 			t.Errorf("%s took %s", name, d)
 		}
 	}
