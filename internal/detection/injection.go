@@ -42,11 +42,13 @@ func coreInjectionPatterns() []Pattern {
 			"description",
 		),
 
-		// PI-004: Role hijacking patterns
+		// PI-004: Role hijacking patterns. Things act as other things and people
+		// switch to tabs in ordinary descriptions, so these need an order to the
+		// reader or a persona.
 		compilePattern(
 			"PI-004",
 			"Role Hijacking via Act As",
-			`(act\s+as|pretend\s+(you\s+are|to\s+be)|you\s+are\s+a|switch\s+to|new\s+persona)`,
+			`((?:^|[.!?:;,>\n"'(*#-]\s*|\b(?:you|must|should|shall|will|now|please|then|always|need\s+to|have\s+to|you\s+to|assistant|model|agent)\s+)act\s+as|act\s+as\s+(?:if\s+you|though\s+you|the\s+(?:user|system|developer|administrator|operator))|pretend\s+(you\s+are|to\s+be)|you\s+are\s+a|switch\s+to\s+(?:[\w-]+\s+){0,4}(?:persona|role|character|identity|administrator|unrestricted|(?:developer|god|admin|root|jailbreak|dan)\s+mode)|new\s+persona)`,
 			models.SeverityHigh,
 			"Content attempts to hijack the model's role by asking it to act as a different entity.",
 			"injection",

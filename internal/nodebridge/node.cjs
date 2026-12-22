@@ -9,7 +9,79 @@ const http = require('http');
 const https = require('https');
 const {spawn} = require('child_process');
 
-function filesystem() {
+// windowsLaunch finds a command the way AI apps do on Windows, where npx, uvx
+// and most installed tools are .cmd scripts that only cmd.exe can start. Real
+// programs still start directly. Arguments are quoted for the program and for
+// cmd.exe, so they reach the script unchanged. The current folder is never searched, so a project cannot plant its own npx.
+function windowsLaunch(parts, env, exists = file => {try {return fs.statSync(file).isFile();} catch {return false;}}) {
+  const direct = {file: parts[0], args: parts.slice(1), options: {}};
+  const value = name => {const key = Object.keys(env).find(k => k.toUpperCase() === name); return key ? env[key] : '';};
+  const extensions = (value('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const named = /[\\/]/.test(parts[0]);
+  const folders = named ? [''] : value('PATH').split(';').map(f => f.replace(/^"|"$/g, '')).filter(f => path.win32.isAbsolute(f));
+  const endings = path.win32.extname(parts[0]) ? ['', ...extensions] : extensions;
+  let found = '';
+  for (const folder of folders) {
+    for (const ending of endings) {
+      const file = (folder ? path.win32.join(folder, parts[0]) : parts[0]) + ending;
+      if (exists(file)) {found = file; break;}
+    }
+    if (found) break;
+  }
+  if (!/\.(cmd|bat)$/i.test(found)) return found ? {...direct, file: found} : direct;
+  if (parts.some(p => /[\r\n]/.test(p))) throw Error('a script argument cannot contain a line break');
+  const meta = /([()\][%!^"`<>&|;, *?])/g;
+  // The script expands its arguments and cmd.exe reads them again. Quoted text
+  // survives that, unless an argument has a quote of its own.
+  const nested = parts.slice(1).some(p => p.includes('"'));
+  const quote = arg => {
+    let text = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"';
+    text = text.replace(meta, '^$1');
+    return nested ? text.replace(meta, '^$1') : text;
+  };
+  const line = [path.win32.normalize(found).replace(meta, '^$1'), ...parts.slice(1).map(quote)].join(' ');
+  return {file: path.win32.join(value('SYSTEMROOT') || 'C:\\Windows', 'System32', 'cmd.exe'),
+    args: ['/d', '/s', '/c', '"' + line + '"'], options: {windowsVerbatimArguments: true}};
+}
+
+// The error names Go's runtime knows. Any other name crashes the whole process,
+// and Windows does report others, such as UNKNOWN for a file that another
+// process is replacing at that moment.
+const goErrors = new Set((
+  'EPERM ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT EBUSY EEXIST ' +
+  'EXDEV ENODEV ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY EFBIG ENOSPC ESPIPE EROFS EMLINK EPIPE ' +
+  'ENAMETOOLONG ENOSYS EDQUOT EDOM ERANGE EDEADLK ENOLCK ENOTEMPTY ELOOP ENOMSG EIDRM ECHRNG EL2NSYNC EL3HLT ' +
+  'EL3RST ELNRNG EUNATCH ENOCSI EL2HLT EBADE EBADR EXFULL ENOANO EBADRQC EBADSLT EDEADLOCK EBFONT ENOSTR ' +
+  'ENODATA ETIME ENOSR ENONET ENOPKG EREMOTE ENOLINK EADV ESRMNT ECOMM EPROTO EMULTIHOP EDOTDOT EBADMSG ' +
+  'EOVERFLOW ENOTUNIQ EBADFD EREMCHG ELIBACC ELIBBAD ELIBSCN ELIBMAX ELIBEXEC EILSEQ EUSERS ENOTSOCK ' +
+  'EDESTADDRREQ EMSGSIZE EPROTOTYPE ENOPROTOOPT EPROTONOSUPPORT ESOCKTNOSUPPORT EOPNOTSUPP EPFNOSUPPORT ' +
+  'EAFNOSUPPORT EADDRINUSE EADDRNOTAVAIL ENETDOWN ENETUNREACH ENETRESET ECONNABORTED ECONNRESET ENOBUFS ' +
+  'EISCONN ENOTCONN ESHUTDOWN ETOOMANYREFS ETIMEDOUT ECONNREFUSED EHOSTDOWN EHOSTUNREACH EALREADY ' +
+  'EINPROGRESS ESTALE ENOTSUP ENOMEDIUM ECANCELED ELBIN EFTYPE ENMFILE EPROCLIM ENOSHARE ECASECLASH ' +
+  'EWOULDBLOCK').split(' '));
+const fileCalls = ['chmod','chown','close','fchmod','fchown','fstat','fsync','ftruncate','lchown','link','lstat','mkdir','open','read',
+  'readdir','readlink','rename','rmdir','stat','symlink','truncate','unlink','utimes','write'];
+function steady(api, platform = process.platform) {
+  const busy = (name, code) => platform === 'win32' && ['open','rename','unlink','stat','lstat'].includes(name) &&
+    (code === 'UNKNOWN' || code === 'EBUSY' || name === 'rename' && (code === 'EPERM' || code === 'EACCES'));
+  const out = {...api};
+  for (const name of fileCalls) {
+    out[name] = (...args) => {
+      const callback = args.pop(); let tries = 0;
+      const attempt = () => api[name](...args, (error, ...values) => {
+        if (error && busy(name, error.code) && tries < 6) return setTimeout(attempt, 5 * 2 ** tries++);
+        if (error && name === 'read' && error.code === 'EOF') return callback(null, 0, args[1]);
+        if (error && !goErrors.has(error.code)) error = Object.assign(Error(error.message), {code:'EIO'});
+        callback(error, ...values);
+      });
+      attempt();
+    };
+  }
+  return out;
+}
+
+function filesystem() { return steady(directories()); }
+function directories() {
   if (process.platform !== 'win32' || fs.constants.O_DIRECTORY !== undefined) return fs;
   // Go 1.27 requests O_DIRECTORY for directory walks. Node on Windows omits
   // that flag. Emulate its type check against the opened descriptor, without
@@ -53,7 +125,7 @@ function createHost() {
   }
   function closeProcess(id) {
     const child = processes.get(id); if (!child) return;
-    processes.delete(id); child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+    processes.delete(id); child.stdin.destroy(); child.stdout.destroy(); child.stderr?.destroy();
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     if (process.platform === 'win32') {
       const promise = new Promise(resolve => {
@@ -131,14 +203,29 @@ function createHost() {
       return () => {finish(true, null); closeStream(id);};
     },
     closeStream,
-    startProcess(parts, callback) {
+    startProcess(parts, callback) { return this.startProcessEnv(parts, null, callback); },
+    // env, when given, is the complete child environment ("NAME=value" strings)
+    // and the child's stderr is passed through for client logs (guard mode).
+    startProcessEnv(parts, env, callback) {
       const done = settle(callback); let child, id;
       try {
         if (!Array.isArray(parts) || !parts.length || parts.length > 1024 || parts.some(p => typeof p !== 'string' || p.includes('\0'))) throw Error('invalid argv');
-        child = spawn(parts[0], parts.slice(1), {shell:false, windowsHide:true, detached:process.platform!=='win32', stdio:['pipe','pipe','pipe']});
+        let childEnv;
+        if (env !== null && env !== undefined) {
+          if (!Array.isArray(env) || env.length > 4096) throw Error('invalid env');
+          childEnv = {};
+          for (const entry of env) {
+            const at = typeof entry === 'string' ? entry.indexOf('=') : -1;
+            if (at < 1 || entry.includes('\0')) throw Error('invalid env');
+            childEnv[entry.slice(0, at)] = entry.slice(at + 1);
+          }
+        }
+        const guarded = childEnv !== undefined;
+        const launch = guarded && process.platform === 'win32' ? windowsLaunch(parts, childEnv) : {file: parts[0], args: parts.slice(1), options: {}};
+        child = spawn(launch.file, launch.args, {...launch.options, shell:false, windowsHide:true, detached:process.platform!=='win32', env:childEnv, stdio:['pipe','pipe', guarded ? 'inherit' : 'pipe']});
         id = next++; processes.set(id, child);
         const output = stream(child.stdout);
-        child.stderr.on('data', () => {}); // drain without retaining or exporting server logs
+        if (child.stderr) child.stderr.on('data', () => {}); // drain without retaining or exporting server logs
         child.stdin.on('error', () => {});
         child.once('error', () => {closeStream(output); processes.delete(id); done(true, null);});
         child.once('spawn', () => done(null, {id, stream:output}));
@@ -163,4 +250,4 @@ function createHost() {
   };
   return host;
 }
-module.exports = {createHost,filesystem};
+module.exports = {createHost,filesystem,windowsLaunch,steady};

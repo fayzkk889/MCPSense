@@ -70,7 +70,11 @@ async function main() {
   const setup = ok(cli(['mcp', 'install']), 'mcpsense mcp install');
   for (const name of ['claude-code', 'claude-desktop', 'cursor', 'codex', 'copilot']) assert.ok(setup.includes('== ' + name), name + ' not detected');
   const claude = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'));
-  assert.equal(claude.theme, 'dark'); assert.equal(claude.mcpServers.other.command, 'keep');
+  assert.equal(claude.theme, 'dark'); 
+  // The other server still starts with its own command, now behind MCPSense.
+  assert.deepEqual(claude.mcpServers.other.args.slice(-2), ['--', 'keep']);
+  assert.match(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), /mcpsense_protect/);
+
 
   // The desktop app may start servers outside the project, so test both.
   await connect(claude.mcpServers.mcpsense, home, {CLAUDE_PROJECT_DIR: project}, project);
@@ -92,8 +96,9 @@ async function main() {
   await connect({command: program, args}, home, {}, project);
 
   assert.match(ok(cli(['mcp', 'install']), 'second run changes nothing'), /already has this configuration/);
-  const conflict = cli(['mcp', 'install'], second);
-  assert.equal(conflict.status, 2); assert.match(conflict.stdout, /--replace/);
+  // Running setup elsewhere refreshes the program and keeps the approved project.
+  assert.match(ok(cli(['mcp', 'install'], second), 'setup from another folder keeps the approved project'), /--replace/);
+  await connect(JSON.parse(fs.readFileSync(path.join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.mcpsense, home, {}, project);
   ok(cli(['mcp', 'install', '--replace'], second), 'switch project with --replace');
   await connect(JSON.parse(fs.readFileSync(path.join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.mcpsense, home, {}, second);
   const toml = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
@@ -107,6 +112,24 @@ async function main() {
   const fromNpx = fs.readFileSync(path.join(home, '.cursor', 'mcp.json'), 'utf8');
   assert.ok(!fromNpx.includes('_npx'));
   await connect(JSON.parse(fromNpx).mcpServers.mcpsense, home, {}, project);
+
+  // Upgrade from 0.5.1, which wrote only %APPDATA%\Claude. That stale entry must
+  // not stop setup from reaching the packaged copy the app actually reads.
+  if (windows) {
+    const [active, packaged, roaming] = desktop.map(d => path.join(d, 'claude_desktop_config.json'));
+    fs.writeFileSync(roaming, '{"mcpServers":{"mcpsense":{"command":"node","args":["old","mcp","serve","--root","elsewhere"]}}}');
+    fs.writeFileSync(active, '{"mcpServers":{"other":{"command":"keep"}},"preferences":{"keep":true}}');
+    fs.rmSync(packaged);
+    const upgrade = cli(['mcp', 'install', '--client', 'claude-desktop']);
+    assert.equal(upgrade.status, 0, upgrade.stdout + upgrade.stderr);
+    const settings = JSON.parse(fs.readFileSync(active, 'utf8'));
+    assert.deepEqual(settings.mcpServers.other.args.slice(-2), ['--', 'keep']); assert.equal(settings.preferences.keep, true);
+    await connect(settings.mcpServers.mcpsense, home, {}, project);
+    assert.ok(JSON.parse(fs.readFileSync(packaged, 'utf8')).mcpServers.mcpsense);
+    const refreshed = JSON.parse(fs.readFileSync(roaming, 'utf8')).mcpServers.mcpsense;
+    assert.ok(!refreshed.args.includes('old') && refreshed.args.includes('elsewhere'), 'an old entry gets the new program and keeps its project');
+    console.log('ok  upgrade from 0.5.1 reaches packaged Claude Desktop settings');
+  }
   console.log(`PASS: onboarding on ${process.platform}/${process.arch}, Node ${process.version}, MCPSense ${version}`);
 }
 main().then(() => fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 10, retryDelay: 200}), error => { console.error(error); console.error('Kept for inspection: ' + tmp); process.exitCode = 1; });

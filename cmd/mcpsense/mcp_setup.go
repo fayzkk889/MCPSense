@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +34,7 @@ type mcpSetup struct {
 func mcpSetupCmd(install bool) *cobra.Command {
 	var setup mcpSetup
 	client := ""
+	protect := true
 	use, short := "config", "Print a client configuration for this exact installed CLI/MCP version"
 	if install {
 		use, short = "install", "Add MCPSense to your AI apps while preserving their existing MCP servers and settings"
@@ -63,8 +66,23 @@ func mcpSetupCmd(install bool) *cobra.Command {
 		if client == "" && setup.config != "" {
 			client = "generic"
 		}
+		finish := func(err error) error {
+			// A named file that setup refused stays exactly as it was.
+			if protect && (err == nil || setup.config == "") {
+				configs := []string{}
+				if setup.config != "" {
+					configs = append(configs, setup.config)
+				}
+				fmt.Fprintln(cmd.OutOrStdout())
+				protectApps(cmd.OutOrStdout(), client, configs, client == "" || setup.followsProject(client))
+			}
+			if err == nil {
+				fmt.Fprintln(cmd.OutOrStdout(), "\nDone. Restart your AI apps and work as usual; MCPSense blocks attacks by itself. See what it did: mcpsense status")
+			}
+			return err
+		}
 		if client != "" {
-			return setup.install(cmd, client)
+			return finish(setup.install(cmd, client))
 		}
 		detected, err := detectMCPClients()
 		if err != nil {
@@ -84,9 +102,9 @@ func mcpSetupCmd(install bool) *cobra.Command {
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), "VS Code and OpenCode use project settings; add them with --client vscode or --client opencode.")
 		if len(failed) > 0 {
-			return fmt.Errorf("setup did not complete for: %s", strings.Join(failed, ", "))
+			return finish(fmt.Errorf("setup did not complete for: %s", strings.Join(failed, ", ")))
 		}
-		return nil
+		return finish(nil)
 	}}
 	clientHelp := mcpClients
 	if install {
@@ -96,6 +114,7 @@ func mcpSetupCmd(install bool) *cobra.Command {
 	command.Flags().StringVar(&setup.root, "root", ".", "Project directory the assistant is permitted to inspect; without it, Claude Code uses whichever project is open")
 	if install {
 		command.Flags().StringVar(&setup.config, "config", "", "Override the client's configuration file path")
+		command.Flags().BoolVar(&protect, "protect", true, "Block attacks automatically in the same apps; --protect=false only connects the scanner")
 		command.Flags().BoolVar(&setup.replace, "replace", false, "Replace an existing mcpsense entry, for example to change its project; a backup is kept")
 	}
 	command.Flags().BoolVar(&setup.network, "allow-network", false, "Grant optional live metadata and OSV advisory lookups")
@@ -187,39 +206,94 @@ func (s mcpSetup) install(cmd *cobra.Command, client string) error {
 		}
 	}
 	out := cmd.OutOrStdout()
-	for _, config := range configs {
-		config, err = nodebridge.Abs(config)
-		if err != nil {
-			return err
-		}
-		backup, changed, err := installMCPConfig(config, key, entry, client == "codex", s.replace)
-		if err != nil {
-			return fmt.Errorf("%s: %w", config, err)
-		}
-		if changed {
-			fmt.Fprintf(out, "Configured MCPSense %s in %s\n", version, config)
-		} else {
-			fmt.Fprintf(out, "MCPSense already has this configuration in %s\n", config)
-		}
-		if backup != "" {
-			fmt.Fprintf(out, "Original configuration backup: %s\n", backup)
-		}
+	refresh := !s.rootSelected && !s.replace && !s.network && !s.execute && !s.private && !s.write && s.config == ""
+	if err := writeMCPConfigs(out, configs, key, entry, client == "codex", s.replace, refresh); err != nil {
+		return err
 	}
 	if s.followsProject(client) {
 		fmt.Fprintln(out, "Approved project: whichever project you open in Claude Code")
 	} else {
-		fmt.Fprintf(out, "Approved project: %s\n", s.root)
+		fmt.Fprintf(out, "Scans can read: %s (an earlier choice is kept; change it with --root <folder> --replace)\n", s.root)
 	}
 	switch client {
 	case "claude-code":
 		if !s.followsProject(client) && s.config == "" {
 			fmt.Fprintln(out, "This connection works only in that project, after you run claude there and approve it. Omit --root to connect every project.")
 		}
-		fmt.Fprintln(out, "Next: start a new Claude Code session, run /mcp to check the connection, then ask it to run mcpsense_status.")
+		fmt.Fprintln(out, "Next: start a new Claude Code session.")
 	case "claude-desktop":
-		fmt.Fprintln(out, "Next: fully quit Claude Desktop (tray or menu bar icon, then Quit), reopen it, then ask it to run mcpsense_status.")
+		fmt.Fprintln(out, "Next: fully quit Claude Desktop (tray or menu bar icon, then Quit) and reopen it.")
 	default:
-		fmt.Fprintln(out, "Next: restart the client, approve the mcpsense connection if prompted, then ask it to run mcpsense_status.")
+		fmt.Fprintln(out, "Next: restart the app, and approve the mcpsense connection if it asks.")
+	}
+	return nil
+}
+
+// refreshedEntry points an existing MCPSense entry at this installation and
+// keeps the project and permissions it was approved with. It returns nil when
+// the entry is not one MCPSense wrote.
+func refreshedEntry(existing interface{}, entry map[string]interface{}) map[string]interface{} {
+	old, _ := existing.(map[string]interface{})
+	split := func(v interface{}) ([]interface{}, []interface{}) {
+		data, _ := json.Marshal(v)
+		var list []interface{}
+		_ = json.Unmarshal(data, &list)
+		for i := 0; i+1 < len(list); i++ {
+			if list[i] == "mcp" && list[i+1] == "serve" {
+				return list[:i+2], list[i+2:]
+			}
+		}
+		return nil, nil
+	}
+	next := map[string]interface{}{}
+	for k, v := range old {
+		next[k] = v
+	}
+	field := "args"
+	if _, ok := entry["args"]; !ok {
+		field = "command"
+	} else {
+		next["command"] = entry["command"]
+	}
+	launch, _ := split(entry[field])
+	was, options := split(old[field])
+	if launch == nil || was == nil {
+		return nil
+	}
+	next[field] = append(append([]interface{}{}, launch...), options...)
+	return next
+}
+
+// writeMCPConfigs installs the entry in every settings file of one client. A
+// file that cannot be updated, such as one holding an older mcpsense entry,
+// must not stop the others: packaged Claude Desktop reads only one of several
+// candidate files, and an earlier one may still hold a previous setup.
+func writeMCPConfigs(out io.Writer, configs []string, key string, entry map[string]interface{}, isTOML, replace, refresh bool) error {
+	failures := []string{}
+	for _, config := range configs {
+		config, err := nodebridge.Abs(config)
+		if err != nil {
+			return err
+		}
+		backup, changed, err := installMCPConfig(config, key, entry, isTOML, replace, refresh)
+		switch {
+		case err != nil:
+			fmt.Fprintf(out, "Not changed: %s\n", config)
+			failures = append(failures, fmt.Sprintf("%s: %v", config, err))
+		case changed:
+			fmt.Fprintf(out, "Configured MCPSense %s in %s\n", version, config)
+		default:
+			fmt.Fprintf(out, "MCPSense already has this configuration in %s\n", config)
+		}
+		if backup != "" {
+			fmt.Fprintf(out, "Original configuration backup: %s\n", backup)
+		}
+	}
+	if len(failures) == 1 {
+		return errors.New(failures[0])
+	}
+	if len(failures) > 1 {
+		return fmt.Errorf("%d settings files were not changed:\n  %s", len(failures), strings.Join(failures, "\n  "))
 	}
 	return nil
 }
@@ -360,7 +434,7 @@ func openCodeProjectConfig(root string) (string, error) {
 // installMCPConfig serializes our installers with an exclusive lock, validates
 // existing settings and keeps an exact private backup before atomic replacement.
 // Codex settings are appended so comments and all existing TOML remain intact.
-func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, replace bool) (backup string, changed bool, err error) {
+func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, replace, refresh bool) (backup string, changed bool, err error) {
 	if err = nodebridge.MkdirAll(nodebridge.Dir(path), 0700); err != nil {
 		return "", false, err
 	}
@@ -431,6 +505,9 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 		}
 	}
 	if value, ok := servers["mcpsense"]; ok {
+		if current := refreshedEntry(value, entry); refresh && current != nil {
+			entry, replace = current, true
+		}
 		before, _ := json.Marshal(value)
 		after, _ := json.Marshal(entry)
 		if bytes.Equal(before, after) {

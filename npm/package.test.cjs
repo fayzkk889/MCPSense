@@ -19,9 +19,15 @@ test('npx client setup hands off to a persistent installation',()=>{
  const {installsFromNpx}=require('./bin/run.js');
  for(const cache of ['/home/u/.npm/_npx/ab/node_modules/mcpsense/bin','C:\\Users\\u\\npm-cache\\_npx\\ab\\node_modules\\mcpsense\\bin']){
   assert.ok(installsFromNpx(['mcp','install'],cache));assert.ok(installsFromNpx(['--no-update-check','mcp','install','--client','cursor'],cache));
+  assert.ok(installsFromNpx(['install'],cache));assert.ok(installsFromNpx(['--no-update-check','mcp','install','--client','cursor'],cache));
   for(const args of [['mcp','serve'],['mcp','install','--help'],['scan','mcp install']])assert.equal(installsFromNpx(args,cache),false);
  }
  assert.equal(installsFromNpx(['mcp','install'],'/usr/lib/node_modules/mcpsense/bin'),false);
+});
+test('npx status and uninstall act on the installed copy',()=>{
+ const {usesInstalled}=require('./bin/run.js'),cache='/home/u/.npm/_npx/ab/node_modules/mcpsense/bin';
+ assert.ok(usesInstalled(['status'],cache));assert.ok(usesInstalled(['uninstall'],cache));
+ assert.equal(usesInstalled(['scan','status'],cache),false);assert.equal(usesInstalled(['status'],'/usr/lib/node_modules/mcpsense/bin'),false);
 });
 test('archive checksum rejects corruption and missing or ambiguous records',()=>{
  const {verifyArchive}=require('./install.js');const bytes=Buffer.from('synthetic');const digest=createHash('sha256').update(bytes).digest('hex');

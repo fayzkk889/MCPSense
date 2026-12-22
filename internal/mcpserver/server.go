@@ -50,6 +50,8 @@ type Server struct {
 	Version string
 	Tools   []Tool
 	Call    Handler
+	// Parallel tools answer at once, also while another tool call runs.
+	Parallel map[string]Handler
 }
 
 type message struct {
@@ -123,8 +125,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 		return err
 	}
-	input := bufio.NewScanner(in)
-	input.Buffer(make([]byte, 64<<10), MaxMessageBytes)
+	input := &lineReader{in: bufio.NewReaderSize(in, 64<<10)}
 	initialized, ready, appUI := false, false, false
 	for input.Scan() {
 		if ctx.Err() != nil {
@@ -280,6 +281,18 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 					fault = &rpcError{Code: -32602, Message: "Unknown tool"}
 					break
 				}
+				if handler := s.Parallel[p.Name]; handler != nil {
+					id, args, name := append(json.RawMessage{}, request.ID...), append(json.RawMessage{}, p.Arguments...), p.Name
+					workers.Add(1)
+					go func() {
+						defer workers.Done()
+						answer := (&Server{Call: handler}).call(ctx, name, args)
+						if ctx.Err() == nil {
+							_ = send(id, answer, nil, modern)
+						}
+					}()
+					continue
+				}
 				activeMu.Lock()
 				if activeCancel != nil {
 					activeMu.Unlock()
@@ -328,6 +341,49 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (a
 	}()
 	return s.Call(ctx, name, args)
 }
+
+// lineReader yields newline-delimited messages. An oversized message is
+// skipped, so one huge result cannot end the server and its protection.
+type lineReader struct {
+	in   *bufio.Reader
+	line []byte
+	err  error
+}
+
+func (r *lineReader) Scan() bool {
+	for {
+		r.line = r.line[:0]
+		oversized := false
+		for {
+			part, err := r.in.ReadSlice('\n')
+			if len(r.line)+len(part) > MaxMessageBytes {
+				oversized, r.line = true, r.line[:0]
+			} else if !oversized {
+				r.line = append(r.line, part...)
+			}
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err != nil {
+				if oversized {
+					r.err = bufio.ErrTooLong
+					return false
+				}
+				if err != io.EOF {
+					r.err = err
+				}
+				return len(bytes.TrimSpace(r.line)) > 0 && err == io.EOF
+			}
+			break
+		}
+		if !oversized && len(bytes.TrimSpace(r.line)) > 0 {
+			return true
+		}
+	}
+}
+
+func (r *lineReader) Bytes() []byte { return r.line }
+func (r *lineReader) Err() error    { return r.err }
 
 func validID(id json.RawMessage) bool {
 	var text string

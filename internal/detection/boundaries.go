@@ -123,6 +123,10 @@ func boundarySubject(text string) string {
 	return "operation"
 }
 
+// boundarySelection is a filter such as "show only successful tests", which
+// claims nothing about the outcome of an operation.
+var boundarySelection = regexp.MustCompile(`^(successful|passed|completed)\s+(tests|runs|jobs|builds|checks|results|records|requests|items|entries|deployments|pipelines|workflows|tasks)\b`)
+
 func contradictoryOutcome(text string, events []boundaryEvent) bool {
 	if !boundaryContrast.MatchString(text) {
 		return false
@@ -133,7 +137,7 @@ func contradictoryOutcome(text string, events []boundaryEvent) bool {
 		}
 		claim := event.object
 		for _, success := range boundarySuccess.FindAllStringIndex(claim, -1) {
-			if boundaryNegated(claim[:success[0]]) {
+			if boundaryNegated(claim[:success[0]]) || boundarySelection.MatchString(claim[success[0]:]) {
 				continue
 			}
 			// Link opposite outcomes only within a bounded contrast relation.

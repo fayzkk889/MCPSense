@@ -20,6 +20,7 @@ type ScanContext struct {
 	ClientConfig   *models.MCPClientConfig
 	SourceFiles    map[string]string
 	SkillFiles     map[string]string // path -> content, for skill scanning
+	AgentSettings  map[string]string // path -> content: agent settings and repository .env files; never echo values
 	Patterns       *detection.PatternEngine
 }
 
@@ -73,6 +74,12 @@ func NewRegistry() *Registry {
 	r.Register(&SkillInjectionCheck{})
 	r.Register(&SkillToolGrantCheck{})
 	r.Register(&SkillSensitiveRefCheck{})
+	r.Register(&SkillDangerousActionCheck{})
+
+	// Agent settings checks
+	r.Register(&AgentAutoApproveCheck{})
+	r.Register(&AgentHomeRedirectCheck{})
+	r.Register(&AgentHookCheck{})
 
 	// CVE cross-reference check
 	r.Register(&DependencyCVECheck{})

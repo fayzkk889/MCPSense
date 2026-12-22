@@ -114,6 +114,14 @@ jobs:
         run: node scripts/npm-wasm-smoke.cjs
       - name: New user installs and connects every supported app
         run: node scripts/onboarding-acceptance.cjs
+      - name: One install command protects every app without false blocks
+        run: node scripts/protect-acceptance.cjs
+      - name: Guard blocks a hostile MCP server end to end
+        run: node scripts/guard-acceptance.cjs
+      - name: Guard works in every supported app's settings
+        run: node scripts/guard-clients-acceptance.cjs
+      - name: New user protects real public MCP servers
+        run: node scripts/real-servers-acceptance.cjs
       - name: Normal global installation resolves an older Go command
         run: node scripts/update-install-acceptance.cjs
       - name: Native-equivalent product journeys through npm entrypoint
@@ -135,6 +143,28 @@ jobs:
             bin/npm-product/
             bin/update-install-*/results.json
           retention-days: 7
+  agents:
+    # Real agent programs with a scripted model: with MCPSense the theft must fail, without it succeed.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/build-npm-runtime.cjs
+      - name: Install the agents
+        run: |
+          npm install --prefix bin/agents --no-audit --no-fund --no-package-lock @openai/codex@0.179.0 @google/gemini-cli@0.74.1 @qwen-code/qwen-code@0.31.0 @github/copilot@1.0.129 opencode-ai@1.19.6
+          npm install --prefix bin/agents/opencode-files --no-audit --no-fund @opencode-ai/plugin@1.19.6
+      - name: MCPSense protects every real agent
+        run: node scripts/agents-acceptance.cjs bin/agents
   action:
     runs-on: ubuntu-latest
     permissions:

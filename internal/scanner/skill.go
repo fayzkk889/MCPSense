@@ -36,9 +36,32 @@ func isSkillFile(path string) bool {
 	return false
 }
 
+// isAgentSettingsFile matches agent settings and repository environment files.
+// Their contents feed CFG checks, which never echo values.
+func isAgentSettingsFile(path string) bool {
+	lowerBase := strings.ToLower(nodebridge.Base(path))
+	lowerPath := "/" + strings.TrimPrefix(strings.ToLower(nodebridge.ToSlash(path)), "/")
+	if (lowerBase == "settings.json" || lowerBase == "settings.local.json") && strings.Contains(lowerPath, "/.claude/") {
+		return true
+	}
+	if lowerBase == "cline_mcp_settings.json" || lowerBase == "mcp_settings.json" {
+		return true
+	}
+	if lowerBase == ".env" || strings.HasPrefix(lowerBase, ".env.") {
+		for _, suffix := range []string{".example", ".sample", ".template", ".dist"} {
+			if strings.HasSuffix(lowerBase, suffix) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // scanSkill discovers and loads AI agent skill files into the scan context.
 func (s *Scanner) scanSkill(target string, ctx *checks.ScanContext) error {
 	ctx.SkillFiles = make(map[string]string)
+	ctx.AgentSettings = make(map[string]string)
 
 	info, err := os.Stat(target)
 	if err != nil {
@@ -68,6 +91,12 @@ func (s *Scanner) scanSkill(target string, ctx *checks.ScanContext) error {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if isAgentSettingsFile(path) {
+			if data, readErr := utils.ReadInput(path); readErr == nil {
+				ctx.AgentSettings[path] = stripBOM(string(data))
+				total += len(data)
+			}
 		}
 		if isSkillFile(path) {
 			data, readErr := utils.ReadInput(path)

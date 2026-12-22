@@ -107,7 +107,7 @@ func TestMCPSetupPreservesConflictingEntriesAndComments(t *testing.T) {
 		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := installMCPConfig(path, key, map[string]interface{}{"command": "mcpsense"}, isTOML, false); err == nil {
+		if _, _, err := installMCPConfig(path, key, map[string]interface{}{"command": "mcpsense"}, isTOML, false, false); err == nil {
 			t.Fatal("conflicting existing entry overwritten")
 		}
 		current, _ := os.ReadFile(path)
@@ -120,7 +120,7 @@ func TestMCPSetupPreservesConflictingEntriesAndComments(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backup, changed, err := installMCPConfig(path, "mcp_servers", map[string]interface{}{"command": "mcpsense", "args": []string{"mcp", "serve"}}, true, false)
+	backup, changed, err := installMCPConfig(path, "mcp_servers", map[string]interface{}{"command": "mcpsense", "args": []string{"mcp", "serve"}}, true, false, false)
 	if err != nil || !changed {
 		t.Fatal(backup, changed, err)
 	}
@@ -137,7 +137,7 @@ func TestMCPSetupPreservesLargeJSONNumbers(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backup, changed, err := installMCPConfig(path, "mcpServers", map[string]interface{}{"command": "mcpsense"}, false, false)
+	backup, changed, err := installMCPConfig(path, "mcpServers", map[string]interface{}{"command": "mcpsense"}, false, false, false)
 	if err != nil || !changed {
 		t.Fatal(backup, changed, err)
 	}
@@ -164,7 +164,7 @@ func TestMCPSetupReplacesOnlyItsOwnEntry(t *testing.T) {
 		if err := os.WriteFile(path, []byte(test.text), 0600); err != nil {
 			t.Fatal(err)
 		}
-		backup, changed, err := installMCPConfig(path, test.key, entry, test.isTOML, true)
+		backup, changed, err := installMCPConfig(path, test.key, entry, test.isTOML, true, false)
 		if err != nil || !changed {
 			t.Fatal(changed, err)
 		}
@@ -233,6 +233,52 @@ func TestMCPInstallDetectsAppsAndFollowsClaudeProjects(t *testing.T) {
 	}
 }
 
+// An older mcpsense entry in one Claude Desktop settings file (for example the
+// unused %APPDATA%\Claude copy left by 0.5.1) must not stop setup from adding
+// MCPSense to the packaged copy the app actually reads.
+func TestMCPInstallContinuesPastStaleEntryInOneSettingsFile(t *testing.T) {
+	directory := t.TempDir()
+	stale := filepath.Join(directory, "stale", "claude_desktop_config.json")
+	active := filepath.Join(directory, "active", "claude_desktop_config.json")
+	for path, body := range map[string]string{
+		stale:  `{"mcpServers":{"mcpsense":{"command":"old","args":["mcp","serve","--root","elsewhere"]}}}`,
+		active: `{"mcpServers":{"lore":{"command":"lore"}},"preferences":{"keep":true}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := map[string]interface{}{"command": "node", "args": []string{"mcp", "serve", "--root", directory}}
+	output := &strings.Builder{}
+	err := writeMCPConfigs(output, []string{stale, active}, "mcpServers", entry, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "--replace") || !strings.Contains(err.Error(), stale) || strings.Contains(err.Error(), active) {
+		t.Fatal("only the stale file should be reported, with the remedy", err)
+	}
+	if !strings.Contains(output.String(), "Configured MCPSense") {
+		t.Fatal("the active file must still be configured", output.String())
+	}
+	var document struct {
+		MCPServers  map[string]json.RawMessage `json:"mcpServers"`
+		Preferences map[string]bool            `json:"preferences"`
+	}
+	body, err := os.ReadFile(active)
+	if err != nil || json.Unmarshal(body, &document) != nil || document.MCPServers["mcpsense"] == nil || document.MCPServers["lore"] == nil || !document.Preferences["keep"] {
+		t.Fatal("active settings must gain mcpsense and keep everything else", string(body), err)
+	}
+	if body, err := os.ReadFile(stale); err != nil || !strings.Contains(string(body), `"old"`) {
+		t.Fatal("the stale entry must be preserved without --replace", string(body), err)
+	}
+	if err := writeMCPConfigs(&strings.Builder{}, []string{stale, active}, "mcpServers", entry, false, true, false); err != nil {
+		t.Fatal("--replace must update the stale file", err)
+	}
+	if body, err := os.ReadFile(stale); err != nil || strings.Contains(string(body), `"old"`) {
+		t.Fatal(string(body), err)
+	}
+}
+
 func TestClaudeDesktopCoversPackagedWindowsSettings(t *testing.T) {
 	home := isolateMCPClients(t)
 	setup := mcpSetup{root: home}
@@ -252,5 +298,47 @@ func TestClaudeDesktopCoversPackagedWindowsSettings(t *testing.T) {
 	paths, err = setup.configPaths("claude-desktop", "win32")
 	if err != nil || len(paths) != 2 || filepath.Dir(paths[0]) != packaged[0] || filepath.Dir(paths[1]) != packaged[1] {
 		t.Fatal(paths, err)
+	}
+}
+
+// Naming a settings file must never change an app's own settings.
+func TestMCPInstallConfigChangesOnlyThatFile(t *testing.T) {
+	home := isolateMCPClients(t)
+	standard := map[string]string{
+		filepath.Join(home, ".claude.json"):             `{"mcpServers":{"mine":{"command":"mine"}}}`,
+		filepath.Join(home, ".claude", "settings.json"): `{"model":"opus"}`,
+		filepath.Join(home, ".cursor", "mcp.json"):      `{"mcpServers":{"mine":{"command":"mine"}}}`,
+		filepath.Join(home, ".codex", "config.toml"):    "[mcp_servers.mine]\ncommand = \"mine\"\n",
+	}
+	for path, body := range standard {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, client := range []string{"claude-code", "cursor", "codex", "generic"} {
+		named := filepath.Join(t.TempDir(), "named.json")
+		if client == "codex" {
+			named = filepath.Join(filepath.Dir(named), "named.toml")
+		} else if err := os.WriteFile(named, []byte(`{"mcpServers":{"other":{"command":"other"}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		command, output := rootCmd(), &strings.Builder{}
+		command.SetOut(output)
+		command.SetErr(output)
+		command.SetArgs([]string{"mcp", "install", "--client", client, "--config", named})
+		if err := command.Execute(); err != nil {
+			t.Fatal(client, output, err)
+		}
+		if body, err := os.ReadFile(named); err != nil || !strings.Contains(string(body), "mcpsense") {
+			t.Fatal(client, string(body), err)
+		}
+		for path, want := range standard {
+			if body, err := os.ReadFile(path); err != nil || string(body) != want {
+				t.Fatalf("%s with --config changed %s: %s", client, path, body)
+			}
+		}
 	}
 }

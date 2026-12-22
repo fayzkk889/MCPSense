@@ -31,6 +31,16 @@ Interactive human-readable scans/version can announce updates on stderr with a o
 
 </details>
 
+## Protect your AI apps
+
+You need [Node.js 22 or newer](https://nodejs.org/en/download). The command is the same on Windows, macOS and Linux and needs no administrator rights (MCPSense 0.5.2 or newer):
+
+```sh
+npx mcpsense@latest install
+```
+
+Then restart your AI apps and work as usual. It finds Claude Code, Claude Desktop, Cursor, Codex, Copilot, VS Code, Gemini CLI and others, keeps your servers, and blocks attacks by itself. `npx mcpsense status` shows what it blocked; `npx mcpsense uninstall` undoes it. [What it covers and its limits](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md).
+
 ## Start safely
 
 Choose one installation route for a published release:
@@ -228,6 +238,10 @@ Verification is offline and requires completed, equivalent schema-2 scans: same 
 Reports also carry a detector fingerprint derived from the checked-in rule source and Go toolchain. Verification refuses changed or missing fingerprints, so upgrading the scanner cannot masquerade as fixing the target. Recreate both reports with the same detector when comparing older reports or changing toolchains. The fingerprint is an equivalence guard, not a signature.
 
 See the [reproducible before/after demonstration](docs/engineering/remediation-demo.md), [test report](docs/engineering/test-report.md), and [release readiness](docs/engineering/release-readiness.md).
+
+## Block attacks at run time (preview)
+
+`mcpsense install` connects MCPSense to your AI apps and turns protection on. It then blocks attacks by itself, with nothing to approve: scripts downloaded and run, credentials leaving, instructions hidden in web pages and tool results, and addresses an attack asked for. In Claude Code, Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor and OpenCode this covers commands, web pages, files and MCP tools; in other apps it covers local MCP servers. Codex asks you to approve its hooks once: type `/hooks` in Codex. `mcpsense status` shows what was blocked and `mcpsense uninstall` undoes everything. See [automatic protection](docs/guard.md) for how it works and its limits.
 
 ## GitHub Action
 

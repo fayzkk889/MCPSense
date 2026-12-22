@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {createHost,filesystem} = require('./node.cjs');
+const {createHost,filesystem,windowsLaunch,steady} = require('./node.cjs');
 const invoke = (host, method, ...args) => new Promise((resolve, reject) => host[method](...args, (error, value) => error ? reject(Error(error)) : resolve(value)));
 
 test('directory-only filesystem opens reject ordinary files on Windows and Unix',async()=>{
@@ -75,4 +75,44 @@ test('authorized process argv stays literal and output is streamed', async () =>
     host.closeStream(child.stream); host.closeProcess(child.id);
     await assert.rejects(invoke(host, 'startProcess', ['definitely-not-a-real-executable-23']));
   } finally {await host.closeAll();}
+});
+
+test('Windows commands resolve like AI apps do, without searching the project folder', () => {
+  const env = {Path: '.;C:\\tools;"C:\\Program Files\\nodejs"', SystemRoot: 'C:\\Windows'};
+  const has = (...files) => file => files.some(f => f.toLowerCase() === file.toLowerCase());
+  const npx = windowsLaunch(['npx', '-y', 'pkg'], env, has('npx.cmd', '.\\npx.cmd', 'C:\\Program Files\\nodejs\\npx.cmd'));
+  assert.equal(npx.file, 'C:\\Windows\\System32\\cmd.exe');
+  assert.match(npx.args[3], /nodejs\\npx\.cmd/i);
+  assert.equal(windowsLaunch(['uvx', 'x'], env, has('C:\\tools\\uvx.exe')).file.toLowerCase(), 'c:\\tools\\uvx.exe');
+  assert.equal(windowsLaunch(['missing'], env, () => false).file, 'missing');
+  assert.throws(() => windowsLaunch(['npx', 'a\nb'], env, has('C:\\tools\\npx.cmd')));
+});
+test('script servers on Windows start and receive literal arguments', {skip: process.platform !== 'win32'}, async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpsense launch & (test) '));
+  const echo = path.join(folder, 'echo.js');
+  fs.writeFileSync(echo, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
+  fs.writeFileSync(path.join(folder, 'tool.cmd'), '@"' + process.execPath + '" "%~dp0echo.js" %*\r\n');
+  const plain = ['plain', 'two words', '&calc', '%PATH%', '^x', '100%', 'C:\\dir with space\\', '<in>|out', '!x!', '(y)', ''];
+  const host = createHost();
+  try {
+    const env = Object.entries({...process.env, PATH: folder + ';' + process.env.PATH}).filter(([k, v], i, all) => k !== 'Path' || !all.some(([o]) => o === 'PATH')).map(([k, v]) => k + '=' + v);
+    for (const words of [plain, [...plain, 'a"b', '{"k": "a b & c"}', 'end\\"']]) {
+    const {id, stream} = await invoke(host, 'startProcessEnv', ['tool', ...words], env.filter(e => !e.startsWith('=')));
+    let text = '';
+    for (;;) {const bytes = await invoke(host, 'read', stream, 4096); if (!bytes.length) break; text += Buffer.from(bytes);}
+    assert.deepEqual(JSON.parse(text), words); host.closeProcess(id);
+    }
+  } finally {await host.closeAll(); fs.rmSync(folder, {recursive: true, force: true});}
+});
+
+test('file errors Go does not know cannot crash it, and busy Windows files are retried', async () => {
+  const failing = (name, code, times) => { let n = 0; return {[name]: (...args) => { const cb = args.pop(); n++ < times ? cb(Object.assign(Error('x'), {code})) : cb(null, 'done'); }, count: () => n}; };
+  const run = (api, platform, name, ...args) => new Promise(resolve => steady(api, platform)[name](...args, (error, value) => resolve(error ? error.code : value)));
+  assert.equal(await run(failing('rename', 'UNKNOWN', 3), 'win32', 'rename', 'a', 'b'), 'done');
+  assert.equal(await run(failing('rename', 'EPERM', 2), 'win32', 'rename', 'a', 'b'), 'done');
+  assert.equal(await run(failing('open', 'UNKNOWN', 99), 'win32', 'open', 'a', 0, 0), 'EIO');
+  assert.equal(await run(failing('open', 'ENOENT', 1), 'win32', 'open', 'a', 0, 0), 'ENOENT');
+  assert.equal(await run(failing('open', 'WEIRD', 1), 'linux', 'open', 'a', 0, 0), 'EIO');
+  assert.equal(await run(failing('read', 'EOF', 1), 'win32', 'read', 0, null, 0, 1, null), 0);
 });

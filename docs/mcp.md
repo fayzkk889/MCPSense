@@ -13,6 +13,8 @@ npm install -g mcpsense@latest
 mcpsense mcp install
 ```
 
+`mcpsense install` is the shorter command for every app at once. Both also turn on [automatic protection](guard.md); add `--protect=false` here to connect only the scanner.
+
 This finds Claude Code, Claude Desktop, Cursor, Codex and Copilot for your user and connects each one. `npx mcpsense@latest mcp install` does both steps. To choose one app, or to use VS Code or OpenCode, name it:
 
 ```sh
@@ -70,6 +72,7 @@ Cline saves the connection in its MCP settings. MCPSense runs offline and read-o
 | `mcpsense_status` | Installed engine version, approved root, startup permissions, supported modes. |
 | `mcpsense_discover` | Find common configuration paths inside the approved project without reading their contents into chat. |
 | `mcpsense_checks` | Current complete check registry, directly from the installed scanner. |
+| `mcpsense_protect` | Called by Claude Code's hooks before and after each action to block attacks. Assistants and people never call it. |
 | `mcpsense_scan` | All implemented scanner modes and filters, explicit dependencies, guarded live metadata, baseline comparison, JSON/SARIF/terminal reports, optional exports. |
 | `mcpsense_verify` | Compare equivalent completed JSON reports with the CLI's remediation verification. |
 | `mcpsense_accept_baseline` | With write permission, accept current metadata only after explicit human review. |

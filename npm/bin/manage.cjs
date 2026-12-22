@@ -185,24 +185,63 @@ async function update(args) {
   console.log('Updated: mcpsense v' + plan.latest_version);
   return 0;
 }
+// Node from the macOS installer or a Linux package keeps npm's global folder
+// under administrator rights. Nobody should need sudo for this, so the same
+// verified files then go into the user's own folder.
+const privateRoot = () => path.join(os.homedir(),'.mcpsense','app','mcpsense');
+function writable(target) {
+  let folder = target;
+  while (!exists(folder) && path.dirname(folder) !== folder) folder = path.dirname(folder);
+  try { fs.accessSync(folder,fs.constants.W_OK); return true; } catch { return false; }
+}
+function installPrivately(source, version, root = privateRoot()) {
+  const fresh = root + '.new-' + process.pid, old = root + '.old-' + process.pid;
+  fs.mkdirSync(path.dirname(root),{recursive:true,mode:0o700});
+  try {
+    fs.cpSync(source,fresh,{recursive:true,filter:file => path.basename(file) !== 'node_modules'});
+    verify(fresh,version);
+    if (exists(root)) fs.renameSync(root,old);
+    fs.renameSync(fresh,root);
+  } catch (error) {
+    if (exists(old) && !exists(root)) fs.renameSync(old,root);
+    throw error;
+  } finally { for (const extra of [fresh,old]) fs.rmSync(extra,{recursive:true,force:true}); }
+  return root;
+}
+function runInstalled(root, args) {
+  const result = spawnSync(process.execPath,[path.join(root,'bin/run.js'),...args],{stdio:'inherit',windowsHide:true,shell:false});
+  if (result.error) throw result.error;
+  return result.status ?? 2;
+}
+// status and uninstall through npx act on the installed copy.
+function useInstalled(args) {
+  const roots = [privateRoot()];
+  try { roots.unshift(layout(runNode([npmCLI(),'prefix','--global'],{cwd:os.homedir()}).trim()).root); } catch {}
+  const root = roots.find(r => exists(path.join(r,'bin/run.js')));
+  return root ? runInstalled(root,args) : null;
+}
 function installFromNpx(args) {
   const {version} = JSON.parse(fs.readFileSync(path.join(__dirname,'../package.json'),'utf8'));
   const npm = npmCLI();
   const prefix = runNode([npm,'prefix','--global'],{cwd:os.homedir()}).trim();
   const root = layout(prefix).root, manifest = path.join(root,'package.json');
   const current = exists(manifest) ? JSON.parse(fs.readFileSync(manifest,'utf8')).version : null;
+  const own = reason => {
+    console.error(reason + ' Installing mcpsense v' + version + ' in your own folder instead: ' + privateRoot());
+    return runInstalled(installPrivately(path.join(__dirname,'..'),version),args);
+  };
   if (!current || compare(current,version) < 0) {
+    if (process.platform !== 'win32' && !writable(root)) return own('npm’s global folder needs administrator rights.');
     console.error('Installing mcpsense v' + version + ' in ' + prefix + '...');
     try {
       runNode([npm,'install','--global','--prefix',prefix,'mcpsense@' + version,'--registry=https://registry.npmjs.org/','--strict-ssl=true','--ignore-scripts','--no-audit','--no-fund'],{cwd:os.homedir(),timeout:300000});
     } catch (error) {
+      if (/\b(?:EACCES|EPERM|EROFS)\b/.test(error.message)) return own('npm’s global folder is not writable.');
       throw Error('could not install into npm’s global folder ' + prefix + '. Fix access to that folder, or choose one you own with: npm config set prefix <folder>\n' + error.message);
     }
     verify(root,version);
   }
-  const result = spawnSync(process.execPath,[path.join(root,'bin/run.js'),...args],{stdio:'inherit',windowsHide:true,shell:false});
-  if (result.error) throw result.error;
-  return result.status ?? 2;
+  return runInstalled(root,args);
 }
 function postinstall() {
   const root = path.resolve(__dirname,'..'), prefix = process.env.npm_config_global_prefix;
@@ -214,7 +253,7 @@ function postinstall() {
   if (result.skipped) { console.error('MCPSense: ' + result.skipped); return; }
   report(result);
 }
-module.exports = {compare,goVersion,bridge,repair,layout,firstCommand,verify,update,installFromNpx,postinstall};
+module.exports = {writable,installPrivately,useInstalled,compare,goVersion,bridge,repair,layout,firstCommand,verify,update,installFromNpx,postinstall};
 if (require.main === module) {
   try { if (process.argv[2] !== 'postinstall') throw Error('Unsupported management action'); postinstall(); }
   catch (e) { console.error('MCPSense installation conflict: ' + e.message + '\nNo PATH or security settings were changed.'); process.exitCode = 1; }

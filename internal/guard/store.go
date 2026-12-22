@@ -1,0 +1,372 @@
+package guard
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Store keeps guard state under one directory, by default ~/.mcpsense/guard.
+// Each record is its own small file written atomically, so several guard
+// processes (one per server, several clients) never corrupt each other.
+type Store struct{ Dir string }
+
+// DefaultStore returns the per-user store. MCPSENSE_GUARD_HOME overrides it.
+func DefaultStore() (*Store, error) {
+	if dir := Environ()["MCPSENSE_GUARD_HOME"]; dir != "" {
+		return &Store{Dir: dir}, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("could not determine home directory: %w", err)
+	}
+	return &Store{Dir: filepath.Join(home, ".mcpsense", "guard")}, nil
+}
+
+func (s *Store) path(parts ...string) string {
+	return filepath.Join(append([]string{s.Dir}, parts...)...)
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func fileName(name string) string {
+	clean := strings.Trim(unsafeName.ReplaceAllString(name, "_"), "._")
+	if len(clean) > 60 {
+		clean = clean[:60]
+	}
+	sum := sha256.Sum256([]byte(name))
+	return clean + "-" + hex.EncodeToString(sum[:4])
+}
+
+func (s *Store) readJSON(path string, v interface{}) (bool, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return false, fmt.Errorf("guard state %s is corrupt: %w", path, err)
+	}
+	return true, nil
+}
+
+func (s *Store) writeJSON(path string, v interface{}) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.%s.tmp", path, randomID(6))
+	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func randomID(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// ServerPins is the approved identity of one guarded server (invariant I1).
+type ServerPins struct {
+	Name          string             `json:"name"`
+	CommandDigest string             `json:"command_digest"`
+	Tools         map[string]ToolPin `json:"tools"`
+	Updated       time.Time          `json:"updated"`
+	Pending       map[string]ToolPin `json:"pending,omitempty"`
+}
+
+// ToolPin records one approved (or pending) tool definition.
+type ToolPin struct {
+	Digest   string    `json:"digest"`
+	Effects  []string  `json:"effects,omitempty"`
+	Approved time.Time `json:"approved,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+}
+
+func (s *Store) LoadPins(server string) (*ServerPins, bool, error) {
+	p := &ServerPins{}
+	ok, err := s.readJSON(s.path("servers", fileName(server)+".json"), p)
+	if p.Tools == nil {
+		p.Tools = map[string]ToolPin{}
+	}
+	if p.Pending == nil {
+		p.Pending = map[string]ToolPin{}
+	}
+	return p, ok, err
+}
+
+func (s *Store) SavePins(p *ServerPins) error {
+	p.Updated = time.Now().UTC()
+	return s.writeJSON(s.path("servers", fileName(p.Name)+".json"), p)
+}
+
+// ListServers returns every server the guard has seen.
+func (s *Store) ListServers() ([]*ServerPins, error) {
+	entries, err := os.ReadDir(s.path("servers"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []*ServerPins{}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		p := &ServerPins{}
+		if ok, err := s.readJSON(s.path("servers", e.Name()), p); err == nil && ok {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Pending is a blocked action a person may approve.
+type Pending struct {
+	ID      string    `json:"id"`
+	Kind    string    `json:"kind"` // "tool-definition", "server-command" or "call"
+	Server  string    `json:"server"`
+	Tool    string    `json:"tool,omitempty"`
+	Rule    string    `json:"rule"`
+	Reason  string    `json:"reason"`
+	Digest  string    `json:"digest,omitempty"`
+	Command string    `json:"command_digest,omitempty"`
+	Effects []string  `json:"effects,omitempty"`
+	Created time.Time `json:"created"`
+}
+
+// approvalID is stable for the same server, tool and rule so repeated blocks
+// share one approval instead of flooding the user.
+func approvalID(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:5])
+}
+
+func (s *Store) AddPending(p Pending) error {
+	if p.Created.IsZero() {
+		p.Created = time.Now().UTC()
+	}
+	return s.writeJSON(s.path("pending", p.ID+".json"), p)
+}
+
+func (s *Store) GetPending(id string) (*Pending, error) {
+	if !regexp.MustCompile(`^[0-9a-f]{6,32}$`).MatchString(id) {
+		return nil, fmt.Errorf("approval id %q is not valid", id)
+	}
+	p := &Pending{}
+	ok, err := s.readJSON(s.path("pending", id+".json"), p)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("no pending approval %s", id)
+	}
+	return p, nil
+}
+
+func (s *Store) RemovePending(id string) { _ = os.Remove(s.path("pending", id+".json")) }
+
+func (s *Store) ListPending() ([]Pending, error) {
+	entries, err := os.ReadDir(s.path("pending"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []Pending{}
+	for _, e := range entries {
+		var p Pending
+		if ok, err := s.readJSON(s.path("pending", e.Name()), &p); err == nil && ok {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out, nil
+}
+
+// Approval lets one blocked call pattern through until it expires.
+type Approval struct {
+	ID      string    `json:"id"`
+	Server  string    `json:"server"`
+	Tool    string    `json:"tool"`
+	Rule    string    `json:"rule"`
+	Expires time.Time `json:"expires,omitempty"` // zero means no expiry
+	Created time.Time `json:"created"`
+}
+
+func (s *Store) AddApproval(a Approval) error {
+	a.Created = time.Now().UTC()
+	return s.writeJSON(s.path("approvals", a.ID+".json"), a)
+}
+
+func (s *Store) approved(id string, now time.Time) bool {
+	var a Approval
+	ok, err := s.readJSON(s.path("approvals", id+".json"), &a)
+	if err != nil || !ok {
+		return false
+	}
+	if !a.Expires.IsZero() && now.After(a.Expires) {
+		_ = os.Remove(s.path("approvals", id+".json"))
+		return false
+	}
+	return true
+}
+
+// Session is taint shared by every guard started by the same client process,
+// so content from one server can gate effects in another (invariant I3).
+type Session struct {
+	Tainted time.Time `json:"tainted"`
+	Sources []string  `json:"sources"`
+	// Updated keeps a session alive before it reads anything untrusted.
+	Updated time.Time `json:"updated"`
+	// Named are hosts and addresses the user wrote themselves.
+	Named []string `json:"named,omitempty"`
+	// Seen are hosts and addresses that appeared in untrusted content.
+	Seen []string `json:"seen,omitempty"`
+	// Hostile are those that appeared inside an injection attempt.
+	Hostile []string `json:"hostile,omitempty"`
+	// Attacked is set once an injection attempt was detected.
+	Attacked bool `json:"attacked,omitempty"`
+	// SecretFiles are local files with credentials the assistant has read:
+	// paths only, never values.
+	SecretFiles []string `json:"secret_files,omitempty"`
+}
+
+func (s *Session) taint(source string) {
+	if s.Tainted.IsZero() {
+		s.Tainted = time.Now().UTC()
+	}
+	if len(s.Sources) < 32 && !contains(s.Sources, source) {
+		s.Sources = append(s.Sources, source)
+	}
+}
+
+// UpdateSession applies change and saves the result.
+func (s *Store) UpdateSession(id string, change func(*Session)) error {
+	unlock := s.lock(s.sessionPath(id))
+	defer unlock()
+	sess := s.LoadSession(id)
+	change(&sess)
+	sess.Updated = time.Now().UTC()
+	return s.writeJSON(s.sessionPath(id), sess)
+}
+
+const sessionTTL = 12 * time.Hour
+
+// lock makes read-change-write whole when an agent runs several actions at
+// once, each checked by its own process. A lock left by a crash expires.
+func (s *Store) lock(path string) func() {
+	name := path + ".lock"
+	_ = os.MkdirAll(filepath.Dir(path), 0700)
+	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(15 * time.Millisecond) {
+		if f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(name) }
+		}
+		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) > 3*time.Second {
+			_ = os.Remove(name)
+		}
+	}
+	return func() {}
+}
+
+func (s *Store) sessionPath(id string) string { return s.path("sessions", fileName(id)+".json") }
+
+func (s *Store) LoadSession(id string) Session {
+	var sess Session
+	if ok, err := s.readJSON(s.sessionPath(id), &sess); err != nil || !ok || time.Since(sess.Tainted) > sessionTTL && time.Since(sess.Updated) > sessionTTL {
+		return Session{}
+	}
+	return sess
+}
+
+func (s *Store) Taint(id, source string) error {
+	sess := s.LoadSession(id)
+	if !sess.Tainted.IsZero() && contains(sess.Sources, source) {
+		return nil
+	}
+	return s.UpdateSession(id, func(sess *Session) { sess.taint(source) })
+}
+
+func (s *Store) ClearSession(id string) { _ = os.Remove(s.sessionPath(id)) }
+
+// AuditRecord is one decision. It never contains argument values, results
+// or secrets: only what happened and why.
+type AuditRecord struct {
+	Time     time.Time `json:"time"`
+	Server   string    `json:"server"`
+	Event    string    `json:"event"`
+	Tool     string    `json:"tool,omitempty"`
+	Verdict  string    `json:"verdict"`
+	Rule     string    `json:"rule,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Approval string    `json:"approval,omitempty"`
+	Mode     string    `json:"mode,omitempty"`
+}
+
+const maxAudit = 8 << 20
+
+func (s *Store) Audit(r AuditRecord) {
+	r.Time = time.Now().UTC()
+	data, err := json.Marshal(r)
+	if err != nil {
+		return
+	}
+	path := s.path("audit.jsonl")
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+		return
+	}
+	if st, err := os.Stat(path); err == nil && st.Size() > maxAudit {
+		_ = os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(data, '\n'))
+}
+
+// RecentAudit returns up to n of the latest records.
+func (s *Store) RecentAudit(n int) ([]AuditRecord, error) {
+	data, err := os.ReadFile(s.path("audit.jsonl"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	out := []AuditRecord{}
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		var r AuditRecord
+		if json.Unmarshal([]byte(lines[i]), &r) == nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}

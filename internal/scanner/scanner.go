@@ -183,6 +183,9 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 	if len(ctx.SkillFiles) > 0 {
 		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "skills")
 	}
+	if len(ctx.AgentSettings) > 0 {
+		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "agent settings")
+	}
 	if ctx.ClientConfig != nil {
 		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "config")
 	}
