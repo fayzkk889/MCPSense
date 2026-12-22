@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,9 @@ import (
 const (
 	Allow = "allow"
 	Deny  = "deny"
+	// Held waits for the user's own yes; Notice ran and was mentioned.
+	Held   = "held"
+	Notice = "notice"
 	// WouldBlock is recorded in observe mode where nothing is blocked.
 	WouldBlock = "would-block"
 )
@@ -294,7 +298,7 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 
 	ls := leaves(args)
 	text := joinLeaves(ls)
-	if len(text) > maxInspect {
+	if len(text) > maxResult {
 		return block("ARG-SIZE", "the arguments are too large to inspect", "")
 	}
 	if e.Policy.Mode == Auto {
@@ -307,7 +311,14 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 			// came from untrusted content are suspect.
 			return localHost(h) || hostAllowed(e.Policy.AllowHosts, h) || hostAllowed(knownHosts, h) || !contains(sess.Seen, h)
 		}}
-		if f := judgeTool(effects, ls, sc, sess.Hostile); f != nil {
+		sc.outside, sc.fetched, sc.read = append(append([]string{}, sess.Seen...), sess.Hostile...), sess.Fetched, readScript
+		sc.home, _ = os.UserHomeDir()
+		sc.cwd, _ = os.Getwd()
+		f := judgeTool(effects, ls, sc, sess.Hostile)
+		if f == nil {
+			f = judgeMCP(e.Server, name, ls, sc, sess.Hostile)
+		}
+		if f != nil {
 			return block(f.Rule, f.Reason, "")
 		}
 		e.audit("call", name, Allow, "", "", "")

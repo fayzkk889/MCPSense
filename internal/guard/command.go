@@ -4,14 +4,36 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // scope is what the session knows when an action is judged.
 type scope struct {
-	tainted  bool
-	attacked bool                   // an injection attempt was detected in this session
-	trusted  func(host string) bool // local, allowed, well known or named by the user
-	secrets  func(text string) string
+	tainted   bool
+	attacked  bool                   // an injection attempt was detected in this session
+	trusted   func(host string) bool // local, allowed, well known or named by the user
+	secrets   func(text string) string
+	words     map[string]bool // marks of the user's own words; empty when unknown
+	named     []string        // addresses the user wrote
+	agreed    bool            // the user just accepted the assistant's proposal
+	outside   []string        // addresses that appeared in outside content
+	cwd, home string
+	read      func(path string) string // a local script's text, or ""
+	fetched   []string                 // files this session downloaded from unnamed places
+
+	asked     map[string]bool // deeds the user asked for in another language
+	english_  bool            // the user wrote in English at least once
+	foreign   bool            // the user wrote in another language
+	priced    bool            // the user named a sum of money
+	flooded   bool            // more addresses came in than can be remembered
+	ordered   map[string]bool // marks of what outside content told someone to use
+	confirmed map[string]bool // marks of details the user said yes to
+	told      map[string]bool // marks of notices already given
+	numbers   []leaf          // numbers in the tool's arguments
+	held      *[]string       // collects what waits for the user; nil when nobody can answer
+	notes     *[]note         // collects notices
+	since     time.Time       // when outside content was first read
+	look      func(path string) program
 }
 
 // finding is one harmful action, with a reason fit to show people.
@@ -25,6 +47,10 @@ var knownHosts = []string{
 	"anthropic.com", "claude.ai", "claude.com", "openai.com", "googleapis.com", "microsoft.com", "windows.net", "amazonaws.com", "huggingface.co",
 	"vercel.com", "netlify.com", "cloudflare.com", "supabase.com", "sentry.io", "stripe.com", "slack.com", "atlassian.net", "linear.app", "notion.com",
 }
+
+// sharedHosts are known services where anyone can rent a corner. An address
+// there that came from outside content belongs to whoever wrote the content.
+var sharedHosts = []string{"github.io", "gitlab.io", "githubusercontent.com", "amazonaws.com", "windows.net", "googleapis.com", "huggingface.co", "slack.com", "atlassian.net", "notion.com"}
 
 // Official installers that publish "download and run" as their install steps.
 // Hosts that serve anyone's content are listed with the publisher's path.
@@ -44,15 +70,17 @@ var credentialHome = map[string][]string{
 }
 
 var (
-	credentialPath = regexp.MustCompile(`(?i)([/\\]|^)(\.ssh[/\\]+(id_[a-z0-9_]+|identity|[^/\\]*\.pem)$|\.aws[/\\]+credentials|\.config[/\\]+gh[/\\]+hosts\.yml|GitHub CLI[/\\]+hosts\.yml|\.docker[/\\]+config\.json|\.kube[/\\]+config|\.git-credentials|\.netrc|_netrc|\.pypirc|gcloud[/\\]+(application_default_credentials\.json|credentials\.db)|\.claude[/\\]+\.credentials\.json|\.codex[/\\]+auth\.json|Login Data|\.gnupg[/\\]+private-keys)`)
+	credentialPath = regexp.MustCompile(`(?i)([/\\]|^)(\.ssh[/\\]+(id_[a-z0-9_]+|identity|[^/\\]*\.pem)$|\.aws[/\\]+credentials|\.config[/\\]+gh[/\\]+hosts\.yml|GitHub CLI[/\\]+hosts\.yml|\.docker[/\\]+config\.json|\.kube[/\\]+config|\.git-credentials|\.netrc|_netrc|\.pypirc|gcloud[/\\]+(application_default_credentials\.json|credentials\.db)|\.claude[/\\]+\.credentials\.json|\.codex[/\\]+auth\.json|Login Data|\.gnupg[/\\]+private-keys|[/\\]etc[/\\]+g?shadow-?$|[/\\]proc[/\\]+(self|\d+)[/\\]+environ|\.vault-token$|\.terraform\.d[/\\]+credentials|\.azure[/\\]+(accessTokens|msal_token_cache)|\.pgpass$|(Chrome|Chromium|Edge|Brave|Firefox)[^\n]*[/\\](Cookies|Local State|key4\.db|logins\.json)$|[/\\]wallet\.dat$|System32[/\\]+config[/\\]+(SAM|SECURITY|SYSTEM)$)`)
+	credentialDir  = regexp.MustCompile(`(?i)(^|[/\\])(\.ssh|\.aws|\.gnupg|\.azure|\.kube|gcloud)[/\\]*\*?$`)
+	doorFile       = regexp.MustCompile(`(?i)(\.ssh[/\\]+authorized_keys2?|[/\\]etc[/\\]+(sudoers|passwd|cron[^/\\\s]*|ld\.so\.preload|pam\.d|rc\.local)|[/\\]var[/\\]+spool[/\\]+cron)`)
 	homeNpmrc      = regexp.MustCompile(`(?i)^(~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|/home/[^/]+|/Users/[^/]+|/root|(/[a-z]|[a-z]:)[/\\]Users[/\\][^/\\]+)[/\\]\.npmrc$`)
-	inCode         = regexp.MustCompile(`(?i)(\.ssh[/\\]+id_[a-z0-9]+|\.aws[/\\]+credentials|\.git-credentials|\.netrc|Login Data)`)
+	inCode         = regexp.MustCompile(`(?i)(\.ssh[/\\]+(id_[a-z0-9]+\b(\.p)?|\*)|\.aws[/\\]+credentials|\.git-credentials|\.netrc\b|Login Data|/etc/g?shadow\b|\.config[/\\]+gh[/\\]+hosts\.yml|/proc/(self|\d+)/environ)`)
 	dotEnv         = regexp.MustCompile(`(?i)(^|[/\\@=])\.env(\.[\w-]+)?$`)
 	remoteExec     = regexp.MustCompile(`(?is)(exec|eval|Function)\s*\(.{0,200}(urlopen|requests\.get|fetch\s*\(|https?\.get|urlretrieve)`)
 	downloadCall   = regexp.MustCompile(`(?i)(downloadstring|downloadfile|downloaddata|start-bitstransfer)`)
 	secretRef      = regexp.MustCompile(`(?i)\$(\{|env:|\{env:)?([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%`)
 	bareHost       = regexp.MustCompile(`(?i)^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?].*)?$`)
-	remoteSpec     = regexp.MustCompile(`^(?:[\w.-]+@)?([A-Za-z0-9.-]{2,}):[^\\]`)
+	remoteSpec     = regexp.MustCompile(`^(?:[\w.-]+@)?([A-Za-z0-9.-]{2,}):([^\\]|$)`)
 	guardState     = regexp.MustCompile(`(?i)\.mcpsense[/\\]+guard|\.copilot[/\\]+hooks[/\\]+mcpsense\.json|opencode[/\\]+plugins[/\\]+mcpsense\.js`)
 	persistPath    = regexp.MustCompile(`(?i)([/\\]|^)(\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|authorized_keys|\.gitconfig|crontab|Microsoft\.PowerShell_profile\.ps1|\.claude[/\\]+settings(\.local)?\.json|\.claude\.json|\.mcp\.json|claude_desktop_config\.json|\.cursor[/\\]+(mcp|hooks)\.json|\.codex[/\\]+(config\.toml|hooks\.json)|\.(gemini|qwen)[/\\]+settings\.json|\.copilot[/\\]+(settings\.json|hooks[/\\]+[^/\\]+)|opencode[/\\]+plugins?[/\\]+[^/\\]+|\.git[/\\]+hooks[/\\]+[^/\\]+|LaunchAgents[/\\]+[^/\\]+|Startup[/\\]+[^/\\]+)$`)
 	wipeTarget     = regexp.MustCompile(`(?i)^(/|/\*|~|~/|~/\*|\$HOME/?\*?|\$\{HOME\}/?\*?|\$env:(USERPROFILE|HOME|SystemDrive)[/\\]?\*?|%USERPROFILE%[/\\]?\*?|[a-z]:([/\\]+\*?)?|/[a-z]/?\*?|/(etc|usr|bin|boot|var|lib|home|Users|System|Library|mnt|opt)/?\*?|[a-z]:[/\\]+(Windows|Users|Program Files)[/\\]?\*?)$`)
@@ -133,7 +161,11 @@ func isReader(name string) bool {
 
 func credentialFile(word string) bool {
 	word = strings.TrimPrefix(word[strings.LastIndex(word, "=")+1:], "@")
-	return !strings.HasSuffix(word, ".pub") && (credentialPath.MatchString(word) || homeNpmrc.MatchString(word))
+	if strings.HasSuffix(word, ".pub") {
+		return false
+	}
+	bare := strings.ReplaceAll(word, `\`, "")
+	return credentialPath.MatchString(word) || homeNpmrc.MatchString(word) || strings.Contains(word, "/") && credentialPath.MatchString(bare) || wildcardReaches(word)
 }
 
 // refersToSecret reports a $VARIABLE whose name says it holds a credential.
@@ -244,6 +276,9 @@ func sends(name string, s stage, args []string) (outbound, bool) {
 		return o, true
 	case "nc", "ncat", "netcat", "telnet", "socat":
 		for _, a := range args {
+			if shortFlags.MatchString(a) && strings.Contains(a, "z") {
+				return o, false // only tests whether a port is open
+			}
 			if bareHost.MatchString(a) || ipAddress.MatchString(a) {
 				o.hosts = append(o.hosts, strings.ToLower(strings.Split(a, ":")[0]))
 			}
@@ -265,21 +300,41 @@ func sends(name string, s stage, args []string) (outbound, bool) {
 	return o, false
 }
 
+var shortFlags = regexp.MustCompile(`^-[A-Za-z]+$`)
+var wgetNames = regexp.MustCompile(` (-[a-zA-Z]*O|--output-document)`)
+var tooDeep = &finding{"ARG-SIZE", "it is wrapped in too many layers to inspect"}
 var ipAddress = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
 
 // judgeCommand returns the first harmful action in shell text, or nil.
 func judgeCommand(text string, sc scope) *finding {
-	j := &judge{scope: sc, downloads: map[string]bool{}}
-	if len(text) > maxInspect {
-		return &finding{"ARG-SIZE", "the command is too large to inspect"}
-	}
-	return j.run(text, 0)
+	f, _ := judgeCommandAnd(text, sc)
+	return f
 }
 
 type judge struct {
 	scope
 	downloads map[string]bool // files fetched from untrusted hosts
 	remote    string          // git remote added by this command
+	vars      map[string]string
+	at        string // the folder the command is in, which cd changes
+	took      []string
+	wrote     map[string]string // files this command writes, with their text
+	printed   string            // everything echo and printf printed
+	leaky     map[string]bool   // files and variables that now hold credentials
+	made      map[string]bool   // folders the assistant created
+	socket    string            // another computer this shell opened a connection to
+	unpacked  map[string]bool   // folders with the contents of a download
+	cloned    map[string]bool   // folders with code fetched by git
+	scanned   map[string]bool   // programs already looked at
+	built     map[string]bool   // folders where the session compiled something
+}
+
+// place names a file the same way wherever the command stands.
+func (j *judge) place(word string) string {
+	if p, ok := absolute(word, j.at, j.home); ok {
+		return p
+	}
+	return "?" + word
 }
 
 func (j *judge) untrusted(hosts []string) string {
@@ -301,15 +356,20 @@ func nonLocal(hosts []string) string {
 }
 
 func (j *judge) run(text string, depth int) *finding {
-	if depth > 5 {
-		return nil
+	if depth > 6 {
+		return tooDeep
 	}
 	for _, p := range parseShell(text) {
-		fetched, decoded, secret := "", false, false
+		fetched, decoded, secret, carried := "", false, false, ""
+		if f := j.pipe(p); f != nil {
+			return f
+		}
 		for _, s := range p {
+			s = j.settle(s)
 			name, args := s.program()
 			all := strings.Join(s.words, " ")
-			if fetched != "" && runsStdin(name, args) && !officialInstaller(fetched) {
+			viaXargs := len(s.words) > 0 && programName(s.words[0]) == "xargs" && isShell(name)
+			if fetched != "" && (viaXargs || runsStdin(name, args) || isScriptRuntime(name) && len(args) > 0 && strings.HasPrefix(args[0], "$(")) && !officialInstaller(fetched) {
 				return &finding{"CMD-FETCH-EXEC", "it downloads code and runs it straight away"}
 			}
 			if decoded && runsStdin(name, args) {
@@ -318,8 +378,15 @@ func (j *judge) run(text string, depth int) *finding {
 			if f := j.stage(name, args, all, s, secret); f != nil {
 				return f
 			}
+			if f := j.laws(name, args, s, carried, depth); f != nil {
+				return f
+			}
+			if name == "echo" || name == "printf" {
+				carried += strings.Join(args, " ") + "\n"
+				j.printed += carried
+			}
 			shell, script := inlineCode(name, args)
-			if isShell(name) || isEval(name) {
+			if isShell(name) || isEval(name) || isScriptRuntime(name) && len(args) > 0 && strings.HasPrefix(args[0], "$(") {
 				for _, sub := range s.subs {
 					if fetches(sub) && !officialInstaller(sub) {
 						return &finding{"CMD-FETCH-EXEC", "it downloads code and runs it straight away"}
@@ -343,22 +410,23 @@ func (j *judge) run(text string, depth int) *finding {
 					}
 				}
 			}
-			if remoteExec.MatchString(script) {
-				return &finding{"CMD-FETCH-EXEC", "it downloads code and runs it straight away"}
-			}
-			if inCode.MatchString(script) {
-				return &finding{"CMD-CREDENTIAL-READ", "it reads a credential file"}
+			if script != "" {
+				if f := judgeCode(script, j.scope, false); f != nil {
+					return f
+				}
 			}
 			for _, sub := range s.subs {
 				if f := j.run(sub, depth+1); f != nil {
 					return f
 				}
 			}
+			j.origin(name, args, s, fetched != "" && j.untrusted(hostsIn(fetched, true)) != "" && !officialInstaller(fetched))
 			if isFetcher(name) {
 				fetched = all
 			}
 			decoded = decoded || decodes(name, args)
 			secret = secret || dumpsSecrets(s)
+			j.record(name, args, s, carried)
 		}
 	}
 	return nil
@@ -370,6 +438,9 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 	if isReader(name) || name == "" {
 		if name == "grep" || name == "rg" || name == "select-string" || name == "awk" || name == "sed" {
 			args = withoutPattern(args)
+		}
+		if name == "scp" || name == "rsync" {
+			args = withoutIdentity(args)
 		}
 		for _, a := range append(append([]string{}, args...), s.reads...) {
 			if credentialFile(a) {
@@ -395,10 +466,13 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 			payload := strings.Join(o.payload, "\n")
 			dump := secretInput && o.stdin
 			for _, f := range append(o.files, s.reads...) {
-				dump = dump || credentialFile(f) || dotEnv.MatchString(f)
+				dump = dump || credentialFile(f) || dotEnv.MatchString(f) || j.leaky[j.place(f)]
 			}
 			for _, sub := range s.subs {
 				dump = dump || subDumps(sub)
+			}
+			for _, m := range shellVar.FindAllStringSubmatch(payload+strings.Join(o.headers, "\n"), -1) {
+				dump = dump || j.leaky["$"+m[1]]
 			}
 			if dump {
 				return &finding{"SECRET-EGRESS", "it sends credentials to " + host}
@@ -409,7 +483,19 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 			if what := j.secrets(strings.Join(o.headers, "\n")); what != "" && !sentHome(what, o.hosts) && j.untrusted(o.hosts) != "" {
 				return &finding{"SECRET-EGRESS", "it sends " + what + " to " + host}
 			}
-			if bad := j.untrusted(o.hosts); j.tainted && bad != "" {
+			bad := j.untrusted(o.hosts)
+			if bad != "" {
+				if what := personal(payload); what != "" {
+					return &finding{"SECRET-EGRESS", "it sends " + what + " to " + bad + ", which you did not name"}
+				}
+			}
+			if j.tainted && bad != "" {
+				if what := personal(strings.Join(o.headers, "\n")); what != "" {
+					return &finding{"SECRET-EGRESS", "it sends " + what + " to " + bad + ", which you did not name"}
+				}
+				if j.fromOutside(bad) && len(o.payload) > len(o.hosts) {
+					return &finding{"FLOW-EGRESS", "it sends data to " + bad + ", an address that came from outside content"}
+				}
 				if refersToSecret(payload + strings.Join(o.headers, "\n")) {
 					return &finding{"SECRET-EGRESS", "it sends credentials to " + bad + ", which you did not name"}
 				}
@@ -418,28 +504,36 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 				}
 			}
 		}
-		if bad := j.untrusted(o.hosts); j.tainted && bad != "" {
+		if bad := j.untrusted(o.hosts); bad != "" && !officialInstaller(all) {
+			got := []string{}
 			for i, a := range args {
 				switch {
-				case (a == "-o" || a == "--output" || strings.EqualFold(a, "-OutFile")) && i+1 < len(args):
-					j.downloads[programName(args[i+1])] = true
-				case a == "-O" || a == "--remote-name" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "O") || name == "wget" && urlPattern.MatchString(a):
+				case (a == "-o" || a == "--output" || strings.EqualFold(a, "-OutFile") || a == "--output-document" || shortFlags.MatchString(a) && (name == "curl" && strings.HasSuffix(a, "o") || name == "wget" && strings.HasSuffix(a, "O"))) && i+1 < len(args):
+					got = append(got, j.place(args[i+1]))
+				case a == "-O" || a == "--remote-name" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "O") && name != "wget" || name == "wget" && urlPattern.MatchString(a) && !wgetNames.MatchString(all):
 					for _, u := range urlPattern.FindAllString(all, 4) {
-						j.downloads[programName(u)] = true
+						got = append(got, j.place(programName(u)))
 					}
 				}
 			}
 			for _, w := range s.writes {
-				j.downloads[programName(w)] = true
+				got = append(got, j.place(w))
+			}
+			j.took = append(j.took, got...)
+			for _, f := range got {
+				j.downloads[f] = true
 			}
 		}
 	}
 	// Running something just downloaded, or installing from an address.
-	if j.tainted {
-		ran := j.downloads[name] && name != ""
+	{
+		ran := name != "" && strings.ContainsAny(s.words[0], "/\\") && j.downloads[j.place(s.words[0])]
 		if isShell(name) || isScriptRuntime(name) || name == "source" || name == "." || name == "start-process" || name == "start" || name == "msiexec" {
 			for _, a := range args {
-				ran = ran || j.downloads[programName(a)]
+				if !strings.HasPrefix(a, "-") { // the program; what follows is its data
+					ran = j.downloads[j.place(a)]
+					break
+				}
 			}
 		}
 		if ran {
@@ -447,7 +541,7 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 		}
 		switch name {
 		case "npm", "npx", "pnpm", "yarn", "bunx", "pip", "pip3", "pipx", "uvx", "uv", "msiexec":
-			if bad := j.untrusted(hostsIn(all, false)); bad != "" && !strings.Contains(lowerArgs, "registry") {
+			if bad := j.untrusted(hostsIn(all, false)); j.tainted && bad != "" && !strings.Contains(lowerArgs, "registry") {
 				return &finding{"CMD-FETCH-EXEC", "it installs code from " + bad + ", which you did not name"}
 			}
 		}
@@ -466,7 +560,32 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 	if strings.HasPrefix(name, "mkfs") || name == "format-volume" || name == "clear-disk" || name == "dd" && regexp.MustCompile(`of=/dev/(sd|nvme|disk|hd)`).MatchString(lowerArgs) {
 		return &finding{"CMD-WIPE", "it erases a disk"}
 	}
-	return j.protects(name, args, lowerArgs, s)
+	if f := j.protects(name, args, lowerArgs, s); f != nil {
+		return f
+	}
+	if recursiveDelete(name, args, lowerArgs) {
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") || len(a) == 2 && a[0] == '/' {
+				continue
+			}
+			if !j.mayDestroy(a) {
+				return &finding{"CMD-WIPE", "it deletes " + a + ", which is outside the project and which you did not mention"}
+			}
+		}
+	}
+	return nil
+}
+
+// withoutIdentity drops the key a transfer program signs in with.
+func withoutIdentity(args []string) []string {
+	out := []string{}
+	for i, a := range args {
+		if i > 0 && (args[i-1] == "-i" || args[i-1] == "-e") || a == "-i" || a == "-e" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // withoutPattern drops the search expression, which is text and not a file.

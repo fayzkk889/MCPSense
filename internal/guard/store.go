@@ -254,6 +254,30 @@ type Session struct {
 	// SecretFiles are local files with credentials the assistant has read:
 	// paths only, never values.
 	SecretFiles []string `json:"secret_files,omitempty"`
+	// Said are one-way marks of the words the user wrote, never the words.
+	Said []string `json:"said,omitempty"`
+	// Agreed is set while the user's last message was a plain "yes".
+	Agreed bool `json:"agreed,omitempty"`
+	// Fetched are names of files downloaded from places the user did not name.
+	Fetched []string `json:"fetched,omitempty"`
+	// Asked are the kinds of action requested in a language other than English.
+	Asked   []string `json:"asked,omitempty"`
+	English bool     `json:"english,omitempty"`
+	Foreign bool     `json:"foreign,omitempty"`
+	// Priced is set once the user named a sum of money.
+	Priced bool `json:"priced,omitempty"`
+	// Ordered are marks of what outside content told someone to pay, write to
+	// or delete.
+	Ordered []string `json:"ordered,omitempty"`
+	// Flooded is set when outside content held more addresses than fit here.
+	Flooded bool `json:"flooded,omitempty"`
+	// Scanned are marks of programs that were already looked at.
+	Scanned []string `json:"scanned,omitempty"`
+	// Held are marks of details waiting for the user's yes, Confirmed of those
+	// that got it, and Told of notices already given.
+	Held      []string `json:"held,omitempty"`
+	Confirmed []string `json:"confirmed,omitempty"`
+	Told      []string `json:"told,omitempty"`
 }
 
 func (s *Session) taint(source string) {
@@ -262,6 +286,34 @@ func (s *Session) taint(source string) {
 	}
 	if len(s.Sources) < 32 && !contains(s.Sources, source) {
 		s.Sources = append(s.Sources, source)
+	}
+}
+
+// hear records what the user asked for.
+func (s *Session) hear(prompt string) {
+	s.Agreed = isApproval(prompt)
+	if isYes(prompt) {
+		s.Confirmed = merge(s.Confirmed, s.Held)
+	}
+	s.Held = nil
+	s.Priced = s.Priced || moneyWord.MatchString(prompt) && figure.MatchString(prompt)
+	s.Asked = merge(s.Asked, askedFor(prompt))
+	if inEnglish(prompt) {
+		s.English = true
+	} else if _, other, _ := tongue(prompt); other > 0 {
+		s.Foreign = true
+	}
+	known := map[string]bool{}
+	for _, w := range s.Said {
+		known[w] = true
+	}
+	for _, w := range saidWords(prompt) {
+		if !known[w] {
+			s.Said = append(s.Said, w)
+		}
+	}
+	if extra := len(s.Said) - maxSaid; extra > 0 {
+		s.Said = s.Said[extra:]
 	}
 }
 
@@ -369,4 +421,31 @@ func (s *Store) RecentAudit(n int) ([]AuditRecord, error) {
 		}
 	}
 	return out, nil
+}
+
+// latest adds to a list and, when it is full, forgets the oldest entries.
+func latest(list, more []string, most int) []string {
+	for _, m := range more {
+		if !contains(list, m) {
+			list = append(list, m)
+		}
+	}
+	if extra := len(list) - most; extra > 0 {
+		list = list[extra:]
+	}
+	return list
+}
+
+// remember keeps what a command left behind. Programs already looked at are
+// kept apart, so that they never push out a download.
+func (s *Session) remember(more []string) {
+	fetched, scanned := []string{}, []string{}
+	for _, m := range more {
+		if strings.HasPrefix(m, "=") {
+			scanned = append(scanned, m)
+		} else {
+			fetched = append(fetched, m)
+		}
+	}
+	s.Fetched, s.Scanned = latest(s.Fetched, fetched, 2000), latest(s.Scanned, scanned, 500)
 }

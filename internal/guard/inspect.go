@@ -126,14 +126,6 @@ func dataHosts(ls []leaf) []string {
 	return hosts
 }
 
-func localHost(h string) bool {
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
-
 // dangerousCommand reports a capability class shared with the scanner.
 func dangerousCommand(text string) (rule, reason string) {
 	if c, ok := commandrisk.Match(text); ok {
