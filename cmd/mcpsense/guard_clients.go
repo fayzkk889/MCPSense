@@ -29,9 +29,8 @@ func guardHome() string {
 	return managementEnv("USERPROFILE")
 }
 
-// guardTargets returns the settings files that exist for the chosen app (or
-// all apps), including project-level files under root.
-func guardTargets(client, root, platform string) ([]guardTarget, error) {
+// guardCandidates lists every place an app may keep its MCP servers.
+func guardCandidates(root, platform string) []guardTarget {
 	home := guardHome()
 	appdata := managementEnv("APPDATA")
 	xdg := managementEnv("XDG_CONFIG_HOME")
@@ -86,12 +85,18 @@ func guardTargets(client, root, platform string) ([]guardTarget, error) {
 			candidates = append(candidates, guardTarget{Client: "claude-desktop", Path: filepath.Join(d, "claude_desktop_config.json"), Format: "json", Key: "mcpServers", Shape: "standard"})
 		}
 	}
+	for i := range candidates {
+		candidates[i].Path = displayPath(candidates[i].Path)
+	}
+	return candidates
+}
+
+// guardTargets returns the settings files that exist for the chosen app (or
+// all apps), including project-level files under root.
+func guardTargets(client, root, platform string) ([]guardTarget, error) {
 	seen := map[string]bool{}
 	out := []guardTarget{}
-	for _, c := range candidates {
-		if platform == "win32" || platform == "windows" {
-			c.Path = strings.ReplaceAll(c.Path, "/", "\\")
-		}
+	for _, c := range guardCandidates(root, platform) {
 		if client != "" && c.Client != client {
 			continue
 		}

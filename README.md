@@ -231,7 +231,7 @@ See the [reproducible before/after demonstration](docs/engineering/remediation-d
 
 ## Block attacks at run time (preview)
 
-`mcpsense guard install` puts your AI apps' stdio MCP servers behind the MCPSense Guard. It hides tools whose definitions or launch commands changed since you approved them, keeps secrets out of tool arguments, withholds results that carry instructions for the assistant, and after the session reads outside content, holds commands, destructive actions and data sent to unlisted hosts for your approval. Approvals need you at a terminal: `mcpsense guard approve <id>`. Start with `--mode observe` to see what it would block. See [the guard guide](docs/guard.md) for rules, policy and limits.
+`mcpsense install` connects MCPSense to your AI apps and turns protection on. It then blocks attacks by itself, with nothing to approve: scripts downloaded and run, credentials leaving, instructions hidden in web pages and tool results, and addresses an attack asked for. In Claude Code this covers every command, web page, file and MCP tool; in other apps it covers local MCP servers. `mcpsense status` shows what was blocked and `mcpsense uninstall` undoes everything. See [automatic protection](docs/guard.md) for how it works and its limits.
 
 ## GitHub Action
 

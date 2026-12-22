@@ -31,89 +31,7 @@ func guardSetupCmd(install bool) *cobra.Command {
 		use, short = "install", "Put every stdio MCP server in your AI apps behind the guard"
 	}
 	command := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if mode != "" {
-			if _, err := guard.ParseMode(mode); err != nil {
-				return err
-			}
-		}
-		program, programArgs, platform, err := mcpLaunchInfo()
-		if err != nil {
-			return err
-		}
-		absolute, err := nodebridge.Abs(root)
-		if err != nil {
-			return err
-		}
-		targets := []guardTarget{}
-		for _, c := range configs {
-			path, err := nodebridge.Abs(c)
-			if err != nil {
-				return err
-			}
-			if platform == "win32" || platform == "windows" {
-				path = strings.ReplaceAll(path, "/", "\\")
-			}
-			targets = append(targets, genericTarget(path))
-		}
-		if len(configs) == 0 || client != "" {
-			found, err := guardTargets(client, absolute, platform)
-			if err != nil {
-				return err
-			}
-			for _, t := range found {
-				if t.Scope != "" && !cmd.Flags().Changed("root") {
-					continue // project files are shared with a team; only on request
-				}
-				targets = append(targets, t)
-			}
-		}
-		out := cmd.OutOrStdout()
-		if len(targets) == 0 {
-			fmt.Fprintln(out, "No AI app settings with MCP servers were found. Pass --config <file> for another app, or wrap a server by hand:")
-			fmt.Fprintf(out, "  command: %s\n  args:    %s guard run --name <app>/<server> -- <original command> <original args>\n", program, strings.Join(programArgs, " "))
-			return nil
-		}
-		failed := 0
-		for _, t := range targets {
-			rewrite := func(scope, server string, l launch) (*launch, string) {
-				if len(only) > 0 && !contains(only, server) {
-					return nil, ""
-				}
-				if install {
-					prefix := t.Client
-					if t.Scope != "" {
-						scope = strings.TrimSpace(t.Scope + " " + scope)
-					}
-					return wrapLaunch(program, programArgs, prefix+"/"+scopeName(scope, server), mode, server, l)
-				}
-				return unwrapLaunch(server, l)
-			}
-			backup, notes, err := editServerConfig(t, rewrite)
-			fmt.Fprintf(out, "== %s: %s\n", t.Client, t.Path)
-			for _, n := range notes {
-				fmt.Fprintf(out, "  %s\n", n)
-			}
-			if err != nil {
-				failed++
-				fmt.Fprintf(out, "  Not changed: %v\n", err)
-			}
-			if backup != "" {
-				if platform == "win32" || platform == "windows" {
-					backup = strings.ReplaceAll(backup, "/", "\\")
-				}
-				fmt.Fprintf(out, "  Original configuration backup: %s\n", backup)
-			}
-		}
-		fmt.Fprintln(out)
-		if install {
-			fmt.Fprintln(out, "Restart each app so it starts its servers through the guard. Check with: mcpsense guard status")
-		} else {
-			fmt.Fprintln(out, "Restart each app so it starts its servers directly again.")
-		}
-		if failed > 0 {
-			return fmt.Errorf("%d settings files were not changed", failed)
-		}
-		return nil
+		return guardServers(cmd.OutOrStdout(), guardRequest{install: install, client: client, mode: mode, root: root, projects: cmd.Flags().Changed("root"), only: only, configs: configs})
 	}}
 	command.Flags().StringVar(&client, "client", "", "Only this app: "+guardClients+" (default: every app found)")
 	command.Flags().StringArrayVar(&configs, "config", nil, "Also this settings file of any other app (JSON or TOML; repeatable)")
@@ -123,6 +41,106 @@ func guardSetupCmd(install bool) *cobra.Command {
 		command.Flags().StringVar(&mode, "mode", "", "Pin a mode in each entry: observe, balanced or strict (default: policy file, else balanced)")
 	}
 	return command
+}
+
+type guardRequest struct {
+	install, remove, projects, quiet bool
+	client, mode, root               string
+	only, configs                    []string
+}
+
+// removeEntry asks editServerConfig to delete a server.
+var removeEntry = &launch{}
+
+func guardServers(out io.Writer, r guardRequest) error {
+	if r.mode != "" {
+		if _, err := guard.ParseMode(r.mode); err != nil {
+			return err
+		}
+	}
+	program, programArgs, platform, err := mcpLaunchInfo()
+	if err != nil {
+		return err
+	}
+	absolute, err := nodebridge.Abs(r.root)
+	if err != nil {
+		return err
+	}
+	targets := []guardTarget{}
+	for _, c := range r.configs {
+		path, err := nodebridge.Abs(c)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, genericTarget(displayPath(path)))
+	}
+	if len(r.configs) == 0 || r.client != "" {
+		found, err := guardTargets(r.client, absolute, platform)
+		if err != nil {
+			return err
+		}
+		for _, t := range found {
+			if t.Scope != "" && !r.projects {
+				continue // project files are shared with a team; only on request
+			}
+			targets = append(targets, t)
+		}
+	}
+	if len(targets) == 0 {
+		if !r.quiet {
+			fmt.Fprintln(out, "No AI app settings with MCP servers were found. Pass --config <file> for another app, or wrap a server by hand:")
+			fmt.Fprintf(out, "  command: %s\n  args:    %s guard run --name <app>/<server> -- <original command> <original args>\n", program, strings.Join(programArgs, " "))
+		}
+		return nil
+	}
+	failed := 0
+	for _, t := range targets {
+		rewrite := func(scope, server string, l launch) (*launch, string) {
+			if len(r.only) > 0 && !contains(r.only, server) {
+				return nil, ""
+			}
+			if r.remove && server == "mcpsense" {
+				return removeEntry, server + ": removed"
+			}
+			if r.install {
+				if t.Scope != "" {
+					scope = strings.TrimSpace(t.Scope + " " + scope)
+				}
+				return wrapLaunch(program, programArgs, t.Client+"/"+scopeName(scope, server), r.mode, server, l)
+			}
+			return unwrapLaunch(server, l)
+		}
+		backup, notes, err := editServerConfig(t, rewrite)
+		if r.quiet {
+			quiet := []string{}
+			for _, n := range notes {
+				if !strings.Contains(n, "MCPSense itself") && !strings.HasPrefix(n, "no stdio servers") && (r.install || !strings.Contains(n, "remote server")) {
+					quiet = append(quiet, strings.Replace(n, ": guarded", ": protected", 1))
+				}
+			}
+			if notes = quiet; len(notes) == 0 && err == nil {
+				continue
+			}
+		}
+		fmt.Fprintf(out, "  %s: %s\n", t.Client, t.Path)
+		for _, n := range notes {
+			fmt.Fprintf(out, "    %s\n", n)
+		}
+		if err != nil {
+			failed++
+			fmt.Fprintf(out, "    Not changed: %v\n", err)
+		}
+		if backup != "" {
+			fmt.Fprintf(out, "    Original configuration backup: %s\n", displayPath(backup))
+		}
+	}
+	if !r.quiet {
+		fmt.Fprintln(out, "Restart your AI apps to apply the change.")
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d settings files were not changed", failed)
+	}
+	return nil
 }
 
 func contains(list []string, s string) bool {
@@ -281,7 +299,7 @@ func wrapLaunch(program string, programArgs []string, identity, mode, server str
 		return nil, server + ": MCPSense itself, left as is"
 	}
 	if guardedAt(l.Args) >= 0 {
-		return nil, server + ": already guarded"
+		return nil, server + ": already protected"
 	}
 	wrapped := append([]string{}, programArgs...)
 	wrapped = append(wrapped, "guard", "run", "--name", identity)
@@ -389,7 +407,10 @@ func editServerConfig(t guardTarget, rewrite launchRewrite) (backup string, note
 			if note != "" {
 				notes = append(notes, scopeName(scope, n)+strings.TrimPrefix(note, n))
 			}
-			if next != nil {
+			if next == removeEntry {
+				delete(servers, n)
+				changed[scopeName(scope, n)] = nil
+			} else if next != nil {
 				servers[n] = writeLaunch(shape, entry, *next)
 				if scope == "" {
 					changed[n] = servers[n].(map[string]interface{})
@@ -487,7 +508,13 @@ var tomlKeyLine = regexp.MustCompile(`^\s*(command|args)\s*=`)
 func rewriteTOMLServers(original []byte, key string, changed map[string]map[string]interface{}, want map[string]interface{}) ([]byte, error) {
 	refuse := fmt.Errorf("this TOML layout is not one MCPSense rewrites safely; put \"guard run --name <app>/<server> --\" before each server's command by hand")
 	lines := strings.SplitAfter(string(original), "\n")
+	if entry, ok := changed["mcpsense"]; ok && entry == nil {
+		lines = strings.SplitAfter(string(codexEntry.ReplaceAllLiteral(original, nil)), "\n")
+	}
 	for name, entry := range changed {
+		if name == "mcpsense" && entry == nil {
+			continue
+		}
 		if entry == nil {
 			return nil, refuse
 		}

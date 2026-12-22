@@ -29,4 +29,6 @@ Directory inspection does not execute MCP commands. Live local startup requires 
 
 Full behavior, protocol limits, report privacy and remediation verification are documented in the [repository README](https://github.com/fayzkk889/MCPSense#readme). Website deployment is not part of this checkout.
 
+Run `mcpsense install` to connect every AI app you use and [block attacks automatically](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md); `mcpsense uninstall` undoes it.
+
 This package is also a local MCP server. From the project you want to inspect, run `mcpsense mcp install`. It connects Claude Code, Claude Desktop, Cursor, Codex and Copilot when they are installed; use `--client vscode` or `--client opencode` for those editors. Then restart the app (fully quit Claude Desktop). It defaults to offline, read-only inspection within the selected root. See the [MCP guide](https://github.com/fayzkk889/MCPSense/blob/main/docs/mcp.md) for permissions, generic configuration and the shared CLI/MCP update lifecycle. Run `mcpsense update`, then restart the connection to load an installed update in both interfaces.

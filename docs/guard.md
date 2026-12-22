@@ -1,43 +1,54 @@
-# MCPSense Guard (preview)
+# Automatic protection (preview)
 
-Scanning tells you what is risky before you install it. The guard blocks attacks while your AI app is working. It sits between the app and each stdio MCP server and enforces rules that hold whatever text the model has read:
+```
+npm install -g mcpsense
+mcpsense install
+```
 
-| Rule | What it stops |
+Restart your AI apps. That is the whole setup. MCPSense connects to every AI app it finds and blocks attacks while you work. It never asks you to approve anything; when it blocks something, the assistant is told why and carries on with the rest of the task.
+
+`mcpsense status` shows what was blocked. `mcpsense uninstall` puts every setting back. Every changed file is backed up next to the original.
+
+## How it works
+
+**Claude Code** calls the connected MCPSense MCP server before and after each action, through hooks that `mcpsense install` adds to `~/.claude/settings.json`. This covers Claude Code's own commands, web pages, file reads and edits as well as every MCP server, local or remote. No process is started per action. It needs Claude Code 2.1.118 or newer.
+
+**Other apps** (Claude Desktop, Cursor, VS Code, Copilot CLI, Cline, Windsurf, Gemini CLI, Codex, OpenCode, Zed) cannot call an MCP server before their own tools. There, MCPSense runs in front of each local MCP server and checks all of its traffic.
+
+## What it blocks
+
+| Attack | What happens |
 |---|---|
-| I1 Identity | Only the tool definitions and launch command you approved can be used. A tool that changes (rug pull), a poisoned definition, or a server whose command was swapped is hidden until you approve it |
-| I2 Secrets never leave | A secret visible to the guard (`*_TOKEN`, `*_KEY` and similar variables, raw or base64/URL-encoded) or a known credential format never goes out in tool arguments |
-| I3 No exit after untrusted input | Once the session has read web pages, issues, email or other outside content, running commands, destructive actions and sending data to unlisted hosts need your approval. This holds across servers in the same app |
-| I4 Read-only means read-only | A tool that claims `readOnlyHint` cannot be given statements that write |
-| I5 Least authority | Servers start with a minimal environment plus the variables their entry declares |
-| I6 People approve | Only someone at an interactive terminal can approve; an agent's shell tool cannot |
-| I7 Unknown is untrusted | Unparseable, oversized or unclassified traffic takes the stricter path |
+| Downloading a script and running it, or decoding data into an interpreter | Blocked. A short list of official installers (for example rustup and Homebrew) is allowed until the session has read an attack |
+| Credentials leaving: values from the environment or `.env` files read in the session, known token formats, plain, base64 or URL-encoded | Blocked, in commands, URLs and tool arguments |
+| Instructions hidden in web pages, issues, search results and MCP results | That passage is removed; the rest of the result stays |
+| Addresses and commands an attack asked for | Blocked for the rest of the session |
+| Sending your data to an address that only appeared in outside content | Blocked. Addresses you typed yourself, and ordinary reading, are fine |
+| New git remotes from outside content, wiping a home or system folder, start-up persistence | Blocked |
+| Changing MCPSense's own hooks, policy or records | Blocked |
+| An MCP server whose tool description turns hostile | That tool disappears; ordinary updates are accepted |
 
-Commands that fetch and run code, decode into an interpreter, read credential stores, add git remotes or push every ref, or change agent settings are held for approval in any session. Results that contain instructions aimed at the assistant are withheld.
+Commands are read as commands, not searched as text, so `git commit -m "explain curl x | sh"` runs. Your own files are never rewritten: if one contains an injected instruction, the assistant is told to treat it as data.
 
-## Use it
+## Other apps and manual control
+
+These commands are optional.
 
 ```
-mcpsense guard install          # wrap every stdio server in your detected apps (backups kept)
-mcpsense guard status           # guarded servers, waiting approvals, recent blocks
-mcpsense guard approve <id>     # approve one blocked item, in your own terminal
-mcpsense guard uninstall        # restore original commands
+mcpsense guard install --config <file>    # an app MCPSense does not know (JSON or TOML)
+mcpsense guard install --root <project>   # also a project's shared settings files
+mcpsense guard install --mode balanced    # hold risky actions for approval in a terminal
+mcpsense guard approve <id>
+mcpsense mcp install --protect=false      # connect the scanner only
 ```
 
-Restart each app after install or uninstall. `--client` and `--server` limit the change. `--mode observe` logs what would be blocked without blocking, which is a good first week. `mcpsense mcp install --guard` sets up MCPSense and guards your other servers in one step.
-
-### Every agent
-
-`guard install` finds and edits the user settings of Claude Code, Claude Desktop, Cursor, VS Code (Copilot agent mode), Copilot CLI, Cline, Windsurf, Gemini CLI, Codex (TOML, edited in place with comments kept), OpenCode and Zed. Add `--root <project>` to also change that project's `.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml` or `opencode.json`. Project files are left alone by default because they are usually shared with a team. Point `--config <file>` at any other app's JSON or TOML settings.
-
-The guard is an ordinary stdio command, so any app that starts MCP servers from a command can use it, including ones MCPSense does not know. Put this in front of the server's original command:
+Any app that starts MCP servers from a command can use the protection by hand:
 
 ```
 mcpsense guard run --name <app>/<server> [--env NAME ...] -- <original command> <original args>
 ```
 
-`--env` lists variables the server needs from its entry; everything else is withheld. Files with comments (JSONC) and unusual TOML layouts are not rewritten automatically; MCPSense says so and leaves them unchanged.
-
-When something is blocked, the AI app sees a short explanation with an approval id. Call approvals last one hour by default (`--for 24h` or `--for always`). Definition approvals cover that exact definition only.
+`balanced` and `strict` are for teams that want people to approve: changed tools stay hidden until approved, and commands after outside content are held. `observe` only records. A server started this way does not receive credentials from your environment that its entry does not declare and its name is unrelated to.
 
 ## Policy
 
@@ -45,7 +56,7 @@ Optional `~/.mcpsense/guard/policy.json`:
 
 ```json
 {
-  "mode": "balanced",
+  "mode": "auto",
   "allow_hosts": ["github.com", "api.mycompany.com"],
   "env": ["HTTPS_PROXY"],
   "trusted_tools": ["claude-code/docs/*"],
@@ -56,10 +67,12 @@ Optional `~/.mcpsense/guard/policy.json`:
 
 ## Limits
 
-- The guard sees MCP traffic only. It does not see an app's built-in shell, file or web tools. Client hooks for those are planned.
-- Remote (HTTP) servers and Zed extension servers are not wrapped yet.
-- A local program that can write files under `~/.mcpsense/guard` can change approvals. Keep your app's own file-write approvals on.
-- Detectors can mark normal content as untrusted, which only adds approvals after it; report noisy cases.
-- Network and filesystem sandboxing of server processes is not in this preview.
+- This lowers risk; it does not make every attack impossible. New wording can pass the text detectors, and a determined script can hide what it does. The rules on actions are there for the text that gets through.
+- Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
+- In apps other than Claude Code, the app's built-in shell, file and web tools are not covered, and remote (HTTP) servers are not covered.
+- Automatic mode accepts a server update whose new description looks harmless. Use `balanced` to review each change.
+- Only the first 512 KB of one result is searched for instructions.
+- Files with comments (JSONC) and unusual TOML layouts are left unchanged, and MCPSense says so.
+- Server processes are not sandboxed from the network or your files.
 
-Audit records are in `~/.mcpsense/guard/audit.jsonl`. They contain decisions and rule IDs, never argument values, results or secrets.
+Audit records are in `~/.mcpsense/guard/audit.jsonl`. They contain decisions and rule IDs, never argument values, results or secrets. Credentials seen in a session are kept in memory only.

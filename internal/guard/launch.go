@@ -46,6 +46,27 @@ func ChildEnv(env map[string]string, declared []string) ([]string, []string) {
 	return out, dropped
 }
 
+// AutoChildEnv passes everything except credentials the server neither
+// declared nor is about: a "github" server still gets GITHUB_TOKEN, an
+// unrelated one does not.
+func AutoChildEnv(env map[string]string, declared []string, identity string) ([]string, []string) {
+	about := map[string]bool{}
+	for _, w := range words(identity) {
+		about[w] = true
+	}
+	names := append([]string{}, declared...)
+	for name, value := range env {
+		related := !secretNames.MatchString(name) || !plausibleSecret(value)
+		for _, w := range words(name) {
+			related = related || len(w) > 2 && about[w] && !secretNames.MatchString(w)
+		}
+		if related {
+			names = append(names, name)
+		}
+	}
+	return ChildEnv(env, names)
+}
+
 // ResolveCommand finds the program to start. On Windows a bare name that only
 // exists as a .cmd or .bat shim (npx, pnpm, uvx wrappers) runs through
 // cmd.exe, as clients document; arguments that cmd.exe would interpret are

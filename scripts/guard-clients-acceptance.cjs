@@ -82,7 +82,7 @@ async function main() {
   }
   const install = cliRun('guard', 'install', '--root', project);
   assert.equal(install.status, 0, install.stdout + install.stderr);
-  for (const app of apps) assert.ok(install.stdout.includes(`== ${app.client}: ${app.file}`), `${app.client} not found:\n${install.stdout}`);
+  for (const app of apps) assert.ok(install.stdout.includes(`  ${app.client}: ${app.file}`), `${app.client} not found:\n${install.stdout}`);
   assert.ok(!install.stdout.includes(std.env.API_TOKEN), 'install output printed a secret');
   console.log(`ok  guard install found and wrapped ${apps.length} apps`);
 

@@ -128,9 +128,16 @@ func (e *PatternEngine) ScanSource(content string) []PatternMatch {
 func (e *PatternEngine) scanWithFilter(content string, target string) []PatternMatch {
 	var matches []PatternMatch
 	lower, originalOffset := lowercaseWithOffsets(content)
+	var words *present
+	if len(lower) > prefilterFrom {
+		words = newPresent(lower)
+	}
 
 	for _, p := range e.patterns {
 		if target != "" && p.Target != target {
+			continue
+		}
+		if words != nil && !words.meets(cachedNeed(p.Regex.String())) {
 			continue
 		}
 		locs := p.Regex.FindAllStringIndex(lower, -1)

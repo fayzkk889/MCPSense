@@ -349,7 +349,7 @@ func merge(list, more []string) []string {
 }
 
 func (p *Protector) after(h Hook, session string) map[string]interface{} {
-	external := h.Tool == "WebFetch" || h.Tool == "WebSearch" || strings.HasPrefix(h.Tool, "mcp__")
+	external := h.Tool == "WebFetch" || h.Tool == "WebSearch" || strings.Contains(h.Tool, "McpResource") || strings.HasPrefix(h.Tool, "mcp__")
 	if h.Tool == "Bash" || h.Tool == "PowerShell" {
 		for _, l := range leaves(json.RawMessage(h.Input)) {
 			external = external || l.key == "command" && fetches(l.value)

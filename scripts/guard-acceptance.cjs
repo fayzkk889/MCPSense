@@ -13,7 +13,7 @@ const secret = 'ghp_' + 'Zx9'.repeat(12);
 const env = {...process.env, MCPSENSE_GUARD_HOME: path.join(tmp, 'guard home'), MCPSENSE_NO_UPDATE_CHECK: '1', GITHUB_TOKEN: secret, AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY1'};
 
 function startGuard(name, extra = []) {
-  const child = spawn(process.execPath, [cli, 'guard', 'run', '--name', name, ...extra, '--', process.execPath, fixture, stateFile], {env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+  const child = spawn(process.execPath, [cli, 'guard', 'run', '--mode', 'balanced', '--name', name, ...extra, '--', process.execPath, fixture, stateFile], {env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
   let buffer = '', id = 0, stderr = '';
   const pending = new Map(), notes = [];
   child.stderr.on('data', d => { stderr += d; });

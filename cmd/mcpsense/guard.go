@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,19 +16,10 @@ import (
 func guardCmd() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "guard",
-		Short: "Block attacks at run time: wrap MCP servers in the MCPSense shield",
-		Long: `MCPSense Guard sits between your AI app and each MCP server and enforces
-rules that hold whatever text the model has seen:
-
-  I1 only tool definitions and launch commands you approved can be used
-  I2 secret values never leave in tool arguments
-  I3 after the session reads untrusted content, running commands, sending to
-     unlisted hosts and destructive actions need your approval
-  I4 tools that claim to be read-only cannot write
-  I5 servers start with only the environment they declared
-  I6 only a person at a terminal can approve a blocked action
-
-Start with: mcpsense guard install`,
+		Short: "Advanced controls for the protection that mcpsense install turns on",
+		Long: `mcpsense install already protects your AI apps and never asks. These commands are
+for other apps, troubleshooting, and teams that want manual approvals
+(--mode balanced or strict).`,
 	}
 	command.AddCommand(guardRunCmd(), guardApproveCmd(), guardStatusCmd(), guardSetupCmd(true), guardSetupCmd(false))
 	return command
@@ -63,23 +55,38 @@ func guardRunCmd() *cobra.Command {
 				return err
 			}
 			childEnv, dropped := guard.ChildEnv(env, append(envNames, policy.Env...))
+			if policy.Mode == guard.Auto {
+				childEnv, dropped = guard.AutoChildEnv(env, append(envNames, policy.Env...), name+" "+strings.Join(args, " "))
+			}
 			engine := guard.NewEngine(name, policy, store, guard.SessionKey(), args, env)
 			stdin, stdout, stop, err := guard.StartChild(cmd.Context(), argv, childEnv)
 			if err != nil {
 				return fmt.Errorf("mcpsense guard could not start %s: %w", args[0], err)
 			}
 			defer stop()
-			fmt.Fprintf(cmd.ErrOrStderr(), "mcpsense guard %s: protecting %q in %s mode; %d undeclared environment variables withheld\n", version, name, policy.Mode, len(dropped))
+			fmt.Fprintf(cmd.ErrOrStderr(), "mcpsense guard %s: protecting %q in %s mode; withheld from it: %s\n", version, name, policy.Mode, withheld(dropped, policy.Mode))
 			proxy := &guard.Proxy{Engine: engine, Log: cmd.ErrOrStderr()}
-			return proxy.Run(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), stdin, stdout)
+			err = proxy.Run(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), stdin, stdout)
+			fmt.Fprintf(cmd.ErrOrStderr(), "mcpsense guard: %q has stopped\n", name)
+			return err
 		},
 	}
 	command.Flags().SetInterspersed(false)
 	command.Flags().StringVar(&name, "name", "", "Stable server identity for approvals, e.g. claude-desktop/github")
-	command.Flags().StringVar(&mode, "mode", "", "observe, balanced or strict (default from policy, else balanced)")
+	command.Flags().StringVar(&mode, "mode", "", "auto, observe, balanced or strict (default from policy, else auto)")
 	command.Flags().StringVar(&policyPath, "policy", "", "Extra policy file merged over ~/.mcpsense/guard/policy.json")
 	command.Flags().StringArrayVar(&envNames, "env", nil, "Environment variable the server needs (repeatable)")
 	return command
+}
+
+func withheld(names []string, mode guard.Mode) string {
+	if len(names) == 0 {
+		return "nothing"
+	}
+	if mode != guard.Auto {
+		return fmt.Sprintf("%d undeclared environment variables", len(names))
+	}
+	return strings.Join(names, ", ")
 }
 
 func guardApproveCmd() *cobra.Command {
@@ -178,7 +185,7 @@ func confirm(in io.Reader, out io.Writer, prompt string) bool {
 func guardStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show guarded servers, pending approvals and recent blocks",
+		Short: "Show what MCPSense protects and what it blocked",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			store, err := guard.DefaultStore()
@@ -190,20 +197,23 @@ func guardStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "MCPSense Guard %s, mode %s, state in %s\n\n", version, policy.Mode, store.Dir)
+			fmt.Fprintf(out, "MCPSense %s, protection mode: %s\n", version, policy.Mode)
+			fmt.Fprintf(out, "Claude Code: %s\n\n", claudeProtection())
 			servers, err := store.ListServers()
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Guarded servers seen: %d\n", len(servers))
+			fmt.Fprintf(out, "Protected MCP servers: %d\n", len(servers))
 			for _, s := range servers {
-				fmt.Fprintf(out, "  %-40s %d approved tools, %d waiting\n", s.Name, len(s.Tools), len(s.Pending))
+				fmt.Fprintf(out, "  %-40s %d tools\n", s.Name, len(s.Tools))
 			}
 			pending, err := store.ListPending()
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "\nWaiting for your approval: %d\n", len(pending))
+			if len(pending) > 0 {
+				fmt.Fprintf(out, "\nWaiting for your approval: %d\n", len(pending))
+			}
 			for _, p := range pending {
 				tool := p.Tool
 				if tool == "" {
@@ -233,4 +243,12 @@ func guardStatusCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func claudeProtection() string {
+	data, err := os.ReadFile(claudeSettingsPath())
+	if err == nil && strings.Contains(string(data), protectTool) {
+		return "protected (commands, web pages, files and MCP tools)"
+	}
+	return "not protected yet; run mcpsense install"
 }

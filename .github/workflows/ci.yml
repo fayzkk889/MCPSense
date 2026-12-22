@@ -114,6 +114,8 @@ jobs:
         run: node scripts/npm-wasm-smoke.cjs
       - name: New user installs and connects every supported app
         run: node scripts/onboarding-acceptance.cjs
+      - name: One install command protects every app without false blocks
+        run: node scripts/protect-acceptance.cjs
       - name: Guard blocks a hostile MCP server end to end
         run: node scripts/guard-acceptance.cjs
       - name: Guard works in every supported app's settings

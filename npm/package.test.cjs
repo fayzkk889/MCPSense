@@ -19,6 +19,7 @@ test('npx client setup hands off to a persistent installation',()=>{
  const {installsFromNpx}=require('./bin/run.js');
  for(const cache of ['/home/u/.npm/_npx/ab/node_modules/mcpsense/bin','C:\\Users\\u\\npm-cache\\_npx\\ab\\node_modules\\mcpsense\\bin']){
   assert.ok(installsFromNpx(['mcp','install'],cache));assert.ok(installsFromNpx(['--no-update-check','mcp','install','--client','cursor'],cache));
+  assert.ok(installsFromNpx(['install'],cache));assert.ok(installsFromNpx(['--no-update-check','mcp','install','--client','cursor'],cache));
   for(const args of [['mcp','serve'],['mcp','install','--help'],['scan','mcp install']])assert.equal(installsFromNpx(args,cache),false);
  }
  assert.equal(installsFromNpx(['mcp','install'],'/usr/lib/node_modules/mcpsense/bin'),false);

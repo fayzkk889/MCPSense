@@ -8,6 +8,11 @@ const {spawn} = require('node:child_process');
 const readline = require('node:readline');
 const http = require('node:http');
 const {spawnSync} = require('./cli-process.cjs');
+// Setup commands must never reach the settings of the person running the tests.
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpsense-test-home-'));
+for (const [name, value] of Object.entries({HOME: sandbox, USERPROFILE: sandbox, APPDATA: path.join(sandbox, 'Roaming'), LOCALAPPDATA: path.join(sandbox, 'Local'), XDG_CONFIG_HOME: path.join(sandbox, '.config'), MCPSENSE_GUARD_HOME: path.join(sandbox, 'guard')})) process.env[name] = value;
+for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME']) delete process.env[name];
+process.on('exit', () => fs.rmSync(sandbox, {recursive: true, force: true}));
 const binary = process.env.MCPSENSE_TEST_BINARY;
 const runner = process.env.MCPSENSE_TEST_RUNNER;
 
@@ -248,7 +253,7 @@ test('reviewed baselines, new report exports, remediation and setup preserve use
     const section = name === 'opencode-v2' ? {servers} : servers;
     const original=name==='codex'?'# preserve this comment\nmodel = "example"\n[mcp_servers.other]\ncommand = "existing"\n':JSON.stringify({custom:'preserve',[key]:section});
     fs.writeFileSync(file,original);
-    const args=['mcp','install','--root',root,'--client',name,'--config',file];
+    const args=['mcp','install','--root',root,'--client',name,'--config',file,'--protect=false'];
     const installed=spawnSync(binary,args,{encoding:'utf8',windowsHide:true,timeout:30000});
     assert.equal(installed.status,0,installed.stderr);
     const content=fs.readFileSync(file,'utf8');
@@ -286,6 +291,7 @@ test('reviewed baselines, new report exports, remediation and setup preserve use
     assert.equal(repeated.status,0,repeated.stderr);
     assert.equal(fs.readFileSync(file,'utf8'),content);
   }
+  assert.deepEqual(fs.readdirSync(sandbox), [], '--config must change only the named file');
   const corrupt=write(root,'corrupt.json','{not-json');
   const rejected=spawnSync(binary,['mcp','install','--client','generic','--root',root,'--config',corrupt],{encoding:'utf8',windowsHide:true,timeout:30000});
   assert.equal(rejected.status,2);
