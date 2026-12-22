@@ -31,7 +31,7 @@ func lookAt(file string) program {
 	if err != nil || !info.Mode().IsRegular() {
 		return program{}
 	}
-	p := program{found: true, changed: info.ModTime(), key: file + "|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.FormatInt(info.ModTime().Unix(), 10)}
+	p := program{found: true, changed: info.ModTime(), key: file + "|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.FormatInt(info.ModTime().UnixNano(), 10)}
 	f, err := os.Open(file)
 	if err != nil {
 		return p
@@ -98,6 +98,9 @@ func hiddenFile(name string, args []string, s stage) string {
 				return ""
 			}
 			a = strings.SplitN(a, ",", 2)[0]
+			if strings.ContainsAny(a, " \n;|") {
+				return "" // a command in quotes, which is read on its own
+			}
 			if compiledIn.MatchString(a) || !strings.HasPrefix(a, "-") && strings.ContainsAny(a, `/\.`) {
 				return a
 			}
@@ -112,6 +115,41 @@ func hiddenFile(name string, args []string, s stage) string {
 		}
 	}
 	return ""
+}
+
+// makes reports a command that really compiles something.
+func makes(name string, args []string) bool {
+	switch name {
+	case "gcc", "cc", "clang", "clang++", "g++", "c++", "rustc", "javac", "make", "gmake", "ninja", "cmake", "tsc", "swiftc", "ld", "pyinstaller", "esbuild", "just", "msbuild":
+		return !contains(args, "--version") && !contains(args, "-v") && !contains(args, "--help")
+	}
+	for _, a := range args {
+		switch a {
+		case "build", "install", "compile", "package", "publish", "assemble", "bundle", "dist", "release", "b", "build-exe":
+			return true
+		}
+		if strings.Contains(a, "build") {
+			return true
+		}
+	}
+	return false
+}
+
+// opens reports a command that takes an archive apart instead of making one.
+func opens(name string, args []string) bool {
+	switch name {
+	case "tar", "bsdtar":
+		return len(args) > 0 && (strings.Contains(args[0], "x") || contains(args, "-x") || contains(args, "--extract") || contains(args, "--get"))
+	case "7z", "7za", "7zz":
+		return contains(args, "x") || contains(args, "e")
+	case "gzip", "xz", "zstd":
+		return contains(args, "-d") || contains(args, "-dk") || contains(args, "--decompress")
+	case "cpio", "ditto":
+		return !contains(args, "-o") && !contains(args, "-c")
+	case "unzip":
+		return !contains(args, "-l") && !contains(args, "-t")
+	}
+	return true
 }
 
 func inAny(dirs map[string]bool, p string) string {
@@ -145,10 +183,14 @@ func (j *judge) hidden(name string, args []string, s stage, depth int) *finding 
 	if unpacked == "" && installed.MatchString(full) {
 		return nil
 	}
+	// An archive opened in the project folder does not make the whole project
+	// foreign.
+	root, _ := absolute(j.cwd, "", j.home)
+	mixed := unpacked != "" && within(root, unpacked)
 	p := j.look(native(full))
 	label := path.Base(full)
 	if !p.found {
-		if unpacked != "" && !j.said(label) {
+		if unpacked != "" && !mixed && !j.said(label) {
 			return &finding{"CMD-FETCH-EXEC", "it runs a program from an archive downloaded from an address you did not name"}
 		}
 		if cloned != "" && !j.said(path.Base(cloned)) {
@@ -178,7 +220,7 @@ func (j *judge) hidden(name string, args []string, s stage, depth int) *finding 
 			strict.held, strict.notes, strict.look, strict.read = nil, nil, nil, nil
 			var f *finding
 			if isShell(name) || name == "source" || name == "." || strings.HasPrefix(p.content, "#!") && regexp.MustCompile(`^#![^\n]*\b(ba|z|da|k)?sh\b`).MatchString(p.content) {
-				inner := &judge{scope: strict, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, at: j.at}
+				inner := &judge{scope: strict, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
 				f = inner.run(p.content, depth+1)
 			} else {
 				f = judgeCode(p.content, strict, false)
@@ -199,13 +241,13 @@ func (j *judge) hidden(name string, args []string, s stage, depth int) *finding 
 	case inCode.MatchString(p.content) && netUse.MatchString(p.content):
 		bad = "mentions login files and can use the network"
 	}
-	if j.built && cloned == "" && unpacked == "" {
-		bad, arrived = "", false
+	if inAny(j.built, full) != "" && cloned == "" && (unpacked == "" || mixed) {
+		arrived, unpacked = false, "" // built here; what is inside is still mentioned
 	}
 	switch {
 	case bad != "" && arrived:
 		return j.hold("PROGRAM", "it runs "+label+", a compiled program that "+from+" and "+bad, "run "+p.key)
-	case unpacked != "":
+	case unpacked != "" && !mixed:
 		return j.hold("PROGRAM", "it runs "+label+", a compiled program that "+from, "run "+p.key)
 	case bad != "":
 		j.notice("run "+p.key, label+" is a compiled program that "+bad)
@@ -218,9 +260,15 @@ func (j *judge) hidden(name string, args []string, s stage, depth int) *finding 
 
 // origin follows downloaded code through archives, copies and clones.
 func (j *judge) origin(name string, args []string, s stage, pulled bool) {
-	if builders.MatchString(name) && inAny(j.cloned, j.place(".")) == "" {
-		j.built = true
-		j.took = append(j.took, "#built")
+	if here := j.place("."); builders.MatchString(name) && makes(name, args) && inAny(j.cloned, here) == "" && !strings.HasPrefix(here, "?") {
+		j.built[here] = true
+		j.took = append(j.took, "#"+here)
+		for i, a := range args {
+			if (a == "-o" || a == "--target-dir") && i+1 < len(args) {
+				j.built[j.place(args[i+1])] = true
+				j.took = append(j.took, "#"+j.place(args[i+1]))
+			}
+		}
 	}
 	remember := func(prefix, p string) {
 		if strings.HasPrefix(p, "?") {
@@ -248,7 +296,7 @@ func (j *judge) origin(name string, args []string, s stage, pulled bool) {
 		}
 		remember("~", j.place(last))
 	}
-	if unpackers.MatchString(name) && (from || pulled) {
+	if unpackers.MatchString(name) && opens(name, args) && (from || pulled) {
 		to := j.place(".")
 		for i, a := range args {
 			if i+1 < len(args) && (a == "-C" || a == "-d" && name != "gzip" && name != "xz" && name != "zstd" || a == "--directory" || strings.EqualFold(a, "-DestinationPath")) {

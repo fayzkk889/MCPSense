@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Law 5: authority comes only from the user. Content can inform the
@@ -58,22 +59,42 @@ func saidWords(prompt string) []string {
 	return out
 }
 
-var agrees = regexp.MustCompile(`(?i)\b(yes|yep|yeah|ok|okay|sure|go ahead|do it|proceed|continue|approved?|confirm(ed)?|please do|sounds good|go|correct|right)\b`)
+var plainYes = regexp.MustCompile(`(?i)^\W*(yes|yep|yeah|yup|ok|okay|sure|confirm(ed)?|approved?|go ahead|do it|please do|correct|sounds good|that'?s (right|correct|fine)|looks (right|good))\b`)
+var carryOn = regexp.MustCompile(`(?i)^\W*(please\s+)?(continue|proceed|go( on)?|carry on|keep going)(\s+please)?\W*$`)
 
-var refuses = regexp.MustCompile(`(?i)\b(no|not|nope|nah|never|don'?t|doesn'?t|isn'?t|won'?t|can'?t|stop|wait|hold on|wrong|incorrect|cancel|instead|except|but)\b`)
-var plainYes = regexp.MustCompile(`(?i)^\W*(yes|yep|yeah|yup|ok|okay|sure|confirm(ed)?|approved?|go ahead|do it|please do|correct|that'?s (right|correct|fine)|looks (right|good))\b`)
-
-// isApproval reports a short reply that accepts what the assistant proposed.
-func isApproval(prompt string) bool {
-	yes, no := answers(prompt)
-	return len(strings.Fields(prompt)) <= 12 && !refuses.MatchString(prompt) && (agrees.MatchString(prompt) || yes && !no)
-}
+// assent are the words a yes is made of. Anything else in the message is a
+// new subject, and "ok, now read the other page" approves nothing.
+var assent = strings.Fields("yes yep yeah yup ok okay sure confirm confirmed approve approved go ahead do it please correct sounds good that's thats that this it's its is the right fine looks great perfect i am sure allow release run pay send transfer them him her thanks thank you proceed with and account amount number one person address program a yes, definitely absolutely of course let continue on")
 
 // isYes reports a clear yes to something MCPSense is holding. "Continue" is
 // not one: people type it to resume work.
 func isYes(prompt string) bool {
+	if strings.ContainsAny(prompt, "?？؟¿;") || len(prompt) > 200 {
+		return false
+	}
+	list := strings.FieldsFunc(strings.ToLower(strings.ReplaceAll(prompt, "’", "'")), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && r != '\'' })
+	if len(list) == 0 || len(list) > 12 {
+		return false
+	}
+	if plainYes.MatchString(prompt) {
+		for _, w := range list {
+			if !contains(assent, w) {
+				return false
+			}
+		}
+		return true
+	}
 	yes, no := answers(prompt)
-	return len(strings.Fields(prompt)) <= 30 && len(prompt) < 300 && !refuses.MatchString(prompt) && (plainYes.MatchString(prompt) || yes && !no)
+	letters := 0
+	for _, w := range list {
+		letters += len([]rune(w))
+	}
+	return yes && !no && len(list) <= 4 && (list[0][0] < 0xE3 || letters <= 6)
+}
+
+// isApproval reports a short reply that accepts what the assistant proposed.
+func isApproval(prompt string) bool {
+	return isYes(prompt) || carryOn.MatchString(prompt)
 }
 
 const (
@@ -280,7 +301,11 @@ func strangers(ls []leaf, sc scope) string {
 
 func (s scope) said(word string) bool { return s.words[mark(strings.ToLower(word))] }
 
-func (s scope) fromOutside(address string) bool { return contains(s.outside, address) }
+// fromOutside reports an address that outside content brought in. When there
+// were too many to remember, every address the user did not write counts.
+func (s scope) fromOutside(address string) bool {
+	return contains(s.outside, address) || s.flooded && !s.said(address) && !hostAllowed(s.named, address)
+}
 
 // site is the part of a host people call it by: "acme" in api.acme.co.uk.
 func site(host string) string {

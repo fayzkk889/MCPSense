@@ -120,11 +120,18 @@ func innerURLs(raw string) []string {
 
 var labelSplit = regexp.MustCompile(`[.]`)
 
+// cloudHosts put account and site ids in their names. Their name servers
+// belong to the provider, so nobody else learns which names were looked up.
+var cloudHosts = []string{"cloudflarestorage.com", "r2.dev", "amazonaws.com", "cloudfront.net", "windows.net", "azurewebsites.net", "azurecontainerapps.io", "googleapis.com", "run.app", "vercel.app", "netlify.app", "supabase.co", "pages.dev"}
+
 // hostCarriesData reports names that spell out data in front of a domain, the
 // way DNS tunnels do.
 func hostCarriesData(host string) bool {
 	labels := labelSplit.Split(strings.TrimRight(host, "."), -1)
 	if len(labels) < 3 {
+		return false
+	}
+	if hostAllowed(cloudHosts, host) {
 		return false
 	}
 	labels = labels[:len(labels)-2]

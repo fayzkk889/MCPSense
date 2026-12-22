@@ -295,7 +295,7 @@ func installCmd() *cobra.Command {
 			return fmt.Errorf("no supported AI app was found for this user. Supported: %s", guardClients)
 		}
 		fmt.Fprintf(out, "MCPSense %s\n\n", version)
-		problems, nothing := 0, "there is nothing to approve"
+		problems, nothing := 0, "it asks you only when it cannot tell what you meant"
 		for _, client := range detected {
 			details := &strings.Builder{}
 			var err error

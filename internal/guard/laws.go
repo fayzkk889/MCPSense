@@ -294,7 +294,7 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			opened = opened || doorFile.MatchString(w)
 		}
 		if name != "ssh" && name != "git" && name != "gh" && !textOnly(name) && !onlyReads(name, args) {
-			opened = opened || doorFile.MatchString(joined)
+			opened = opened || changesDoor(name, args, joined)
 		} else if name == "awk" || name == "sed" {
 			opened = opened || regexp.MustCompile(`[>w]\s*"?[^"]*authorized_keys`).MatchString(joined)
 		}
@@ -456,7 +456,7 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 	if !isShell(name) && name != "source" && name != "." && name != programName(s.words[0]) || isScriptRuntime(name) || name == "go" || name == "java" {
 		return judgeCode(text, j.scope, !fresh)
 	}
-	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, at: j.at}
+	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
 	inner.scope.read, inner.scope.look = nil, nil
 	if !fresh {
 		// The project's own script may contact its own services. An address
@@ -559,7 +559,7 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 	if len(text) > maxInspect {
 		return &finding{"ARG-SIZE", "the command is too large to inspect"}, nil
 	}
-	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, at: sc.cwd}
+	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
 	for _, f := range sc.fetched {
 		switch f[:1] {
 		case "!":
@@ -573,7 +573,7 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 		case "=":
 			j.scanned[f[1:]] = true
 		case "#":
-			j.built = true
+			j.built[f[1:]] = true
 		default:
 			j.downloads[f] = true
 		}
@@ -585,4 +585,24 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 		return f, nil
 	}
 	return nil, j.took
+}
+
+var (
+	readOnlyMount = regexp.MustCompile(`\S+:\S+:ro\b|--mount[= ]\S*\b(readonly|ro)\b\S*`)
+	writesCode    = regexp.MustCompile(`(?i)(writ|append|["'][waxr]b?\+|["'][wax]b?["']|>|shutil|copy|rename|replace|unlink|remove|link|system|subprocess|spawn|exec|popen|\bsed\b|\btee\b|\$|decode|eval)`)
+)
+
+// changesDoor reports a command that may change a file that lets people in.
+// Mounting one read-only, copying one from elsewhere and reading one in a
+// script do not.
+func changesDoor(name string, args []string, joined string) bool {
+	switch {
+	case name == "docker" || name == "podman":
+		joined = readOnlyMount.ReplaceAllString(joined, "")
+	case (name == "scp" || name == "rsync" || name == "cp") && len(args) > 1 && !strings.Contains(joined, "-t") && !strings.Contains(joined, "--target"):
+		joined = args[len(args)-1]
+	case isScriptRuntime(name) && !writesCode.MatchString(joined):
+		return false
+	}
+	return doorFile.MatchString(joined)
 }

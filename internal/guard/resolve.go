@@ -272,6 +272,11 @@ func wildcardReaches(word string) bool {
 			continue
 		}
 		tail, all, fixed := parts[len(parts)-len(want):], true, 0
+		// packages/*/config.json is a project file: a folder that is only a
+		// wildcard counts where the login folders are, directly under home.
+		if last := want[len(want)-1]; strings.HasPrefix(sample, ".") && !strings.HasPrefix(last, "id_") && strings.Trim(tail[0], "?*[]") == "" && !(homeWord.MatchString(word) && len(parts) == len(want)+1) {
+			continue
+		}
 		for i := range want {
 			ok, err := path.Match(tail[i], want[i])
 			all = all && err == nil && ok

@@ -160,6 +160,7 @@ var (
 	numberedID = regexp.MustCompile(`(?i)\bid\b\W{0,3}(\w{1,40})`)
 	inQuotes   = regexp.MustCompile(`['"“]([^'"“”\n]{3,80})['"”]`)
 	webName    = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b(?:/[^\s"'<>)]*)?`)
+	fileLike   = regexp.MustCompile(`(?i)^[^@/]*\.(md|txt|json|ya?ml|toml|ini|cfg|conf|env|lock|log|csv|tsv|xml|html?|css|scss|jsx?|tsx?|mjs|cjs|py|rb|go|rs|java|kt|c|h|cc|cpp|hpp|cs|php|sh|ps1|bat|sql|ipynb|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|tar|gz|tgz|jar|exe|dll|so|wasm|map|proto|gradle|vue|svelte|lua|swift|dart|r|test|spec|config|local|example|tf|tfvars|patch|diff)$`)
 	movedBank  = regexp.MustCompile(`(?i)\b(new|changed?|updated?|different|instead|no longer|replaced?|from now on|moved)\b[^\n]{0,160}\b(account|iban|bank|payment|wallet|sort code)\b|\b(account|iban|bank details|wallet|payment details)\b[^\n]{0,100}\b(new|changed?|updated?|instead|no longer|replaced?|moved)\b`)
 )
 
@@ -213,16 +214,23 @@ func targetsIn(text string) []string {
 // ordered returns what outside content told someone to write to, pay, share
 // with or delete. A list of participants or a sender's address is information;
 // "send it to this address" is somebody choosing for the user.
-func ordered(text string) []string {
-	out, seen := []string{}, map[string]bool{}
+//
+// crowded reports that there was more than could be kept.
+func ordered(text string) (out []string, crowded bool) {
+	seen := map[string]bool{}
 	add := func(v string) {
-		if v = mark(strings.ToLower(v)); !seen[v] && len(out) < 400 {
-			seen[v] = true
-			out = append(out, v)
+		if v = mark(strings.ToLower(v)); seen[v] {
+			return
 		}
+		if len(out) >= 600 {
+			crowded = true
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
 	}
 	if len(text) > maxInspect {
-		text = text[:maxInspect]
+		text, crowded = text[:maxInspect], true
 	}
 	moved, abroad := paymentMoved(text), 0
 	for _, line := range sentence.Split(text, -1) {
@@ -261,7 +269,7 @@ func ordered(text string) []string {
 			add("id " + m[1])
 		}
 	}
-	return out
+	return out, crowded
 }
 
 // known reports a detail the user wrote.
@@ -273,7 +281,14 @@ func (s scope) known(v string) bool {
 // nearly reports an address one or two characters away from one the user
 // wrote, as in rnicrosoft for microsoft.
 func (s scope) nearly(v string) string {
+	if fileLike.MatchString(v) {
+		return ""
+	}
+	number := regexp.MustCompile(`\d+`)
 	for _, n := range s.named {
+		if number.ReplaceAllString(n, "#") == number.ReplaceAllString(v, "#") || fileLike.MatchString(n) {
+			continue // ana1@ and ana2@ are two people
+		}
 		if n != v && len(n) >= 8 && strings.Contains(n, "@") == strings.Contains(v, "@") && distance(n, v) <= 2 {
 			return n
 		}
@@ -360,7 +375,20 @@ func doubts(server, tool string, ls []leaf, sc scope) *finding {
 			doubt("quoted "+strings.ToLower(v), "it uses "+what+" exactly as outside content told it to")
 			continue
 		}
-		targets := targetsIn(v)
+		who := whoKey.MatchString(l.key) || payeeKey.MatchString(l.key)
+		targets := []string{}
+		for _, t := range targetsIn(v) {
+			switch {
+			case strings.Contains(t, "@"):
+			case strings.Contains(t, "."): // a site, unless it is a file or a well-known one
+				if fileLike.MatchString(t) || sc.trusted(t) {
+					continue
+				}
+			case !money && !who: // dates, versions and commits
+				continue
+			}
+			targets = append(targets, t)
+		}
 		if whoKey.MatchString(l.key) && len(v) <= 60 {
 			targets = append(targets, strings.TrimLeft(v, "@#"))
 		}
@@ -372,10 +400,10 @@ func doubts(server, tool string, ls []leaf, sc scope) *finding {
 				doubt("to "+t, "it uses "+t+", which only looks like "+near)
 				continue
 			}
-			if sc.said(t) || contains(sc.named, strings.ToLower(t)) || sc.known(t) && !(strings.Contains(t, "@") && sc.ordered[mark(strings.ToLower(t))]) {
+			if sc.said(t) || contains(sc.named, t) || sc.known(t) && !(strings.Contains(t, "@") && (sc.ordered[mark(t)] || sc.fromOutside(t))) {
 				continue
 			}
-			if sc.ordered[mark(strings.ToLower(t))] {
+			if sc.ordered[mark(t)] || sc.flooded && deed != "" && strings.Contains(t, "@") {
 				doubt("to "+t, "it uses "+t+", which outside content asked for and you did not mention")
 			} else if deed != "" && strings.Contains(t, "@") && sc.fromOutside(t) {
 				sc.notice("to "+t, server+" "+tool+" involves "+t+", an address you did not write yourself")
@@ -400,7 +428,8 @@ func (s scope) anySaid(v string) bool {
 	return false
 }
 
-// masked hides all but the end of long numbers in what is written to disk.
+// masked shortens addresses and long numbers in what is written to disk.
 func masked(reason string) string {
+	reason = emailPattern.ReplaceAllStringFunc(reason, func(a string) string { return a[:1] + "…" + a[strings.Index(a, "@"):] })
 	return digitRun.ReplaceAllStringFunc(reason, func(n string) string { return "…" + n[len(n)-3:] })
 }

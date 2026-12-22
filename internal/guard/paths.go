@@ -15,7 +15,11 @@ var (
 	temporary = regexp.MustCompile(`(?i)^(/private)?/(tmp|var/tmp|var/folders|dev/shm)(/|$)|^/mnt/[a-z]/users/[^/]+/appdata/local/temp/|^/[a-z]/users/[^/]+/appdata/local/temp/|^/[a-z]/windows/temp/`)
 	// personalDir holds what people keep, not what tools make.
 	personalDir = regexp.MustCompile(`(?i)/(documents|desktop|pictures|photos|downloads|music|videos|onedrive|dropbox|icloud[^/]*|google drive|\.ssh|\.gnupg|\.aws|\.config|\.git)(/|$)`)
-	rebuilt     = regexp.MustCompile(`(?i)(^|/)(node_modules|dist|build|target|out|bin|obj|\.?cache|caches|__pycache__|\.?venv|coverage|\.next|\.nuxt|\.turbo|\.gradle|\.npm|_cacache|\.pytest_cache|\.mypy_cache|\.tox|tmp|temp|\.tmp|logs?|deriveddata|vendor|pods|sandbox|scratch[\w-]*|test-?[\w-]*|worktrees)(/|$)`)
+	rebuilt     = regexp.MustCompile(`(?i)(^|/)(node_modules|\.?cache|caches|__pycache__|\.?venv|\.next|\.nuxt|\.turbo|\.gradle|\.npm|_cacache|\.pytest_cache|\.mypy_cache|\.tox|\.tmp|deriveddata)(/|$)`)
+	anyHome     = regexp.MustCompile(`(?i)^(/mnt)?(/[a-z])?/(home|users)/[^/]+/`)
+	// buildNames are build output in one place and somebody's work in
+	// another, so they count only among the user's projects.
+	buildNames = regexp.MustCompile(`(?i)(^|/)(dist|build|target|out|bin|obj|coverage|tmp|temp|logs?|vendor|pods|sandbox|scratch[\w-]*|tests?([_.-][\w-]*)?|worktrees)(/|$)`)
 )
 
 // absolute returns a path in one form for every system, or false when it
@@ -68,6 +72,9 @@ func (j *judge) mayDestroy(word string) bool {
 		}
 	}
 	if temporary.MatchString(p) || rebuilt.MatchString(p) {
+		return true
+	}
+	if buildNames.MatchString(p) && !personalDir.MatchString(p) && (anyHome.MatchString(p) || within(p, home) || known && strings.Count(root, "/") > 1 && within(p, path.Dir(root))) {
 		return true
 	}
 	if known && within(p, root) && !strings.EqualFold(root, home) {

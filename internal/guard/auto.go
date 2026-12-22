@@ -16,7 +16,8 @@ import (
 	"github.com/fayzkk889/MCPSense/internal/models"
 )
 
-// Automatic protection blocks what is harmful and never asks. It judges the
+// Automatic protection blocks what is harmful, holds what only the user can
+// decide, and says nothing about the rest. It judges the
 // action, and where its destination came from: a person, or untrusted content.
 
 const removedNotice = "[MCPSense removed a passage here: it was written to control the assistant]"
@@ -100,12 +101,12 @@ func (p *Protector) Handle(h Hook) (answer map[string]interface{}) {
 		sc.cwd = h.folder()
 		f := p.before(h, state, &sc)
 		if f == nil {
-			more, told, texts := missing(state.Fetched, sc.fetched), []string{}, []string{}
+			more, told, texts := missing(append(append([]string{}, state.Fetched...), state.Scanned...), sc.fetched), []string{}, []string{}
 			for _, n := range *sc.notes {
 				told, texts = append(told, n.mark), append(texts, n.text)
 			}
 			if len(more)+len(told) > 0 {
-				_ = p.Store.UpdateSession(session, func(s *Session) { s.Fetched, s.Told = merge(s.Fetched, more), merge(s.Told, told) })
+				_ = p.Store.UpdateSession(session, func(s *Session) { s.remember(more); s.Told = latest(s.Told, told, maxAddresses) })
 			}
 			if len(texts) == 0 {
 				break
@@ -197,13 +198,13 @@ func (p *Protector) scope(s Session) scope {
 		return out
 	}
 	return scope{
-		words: heard, agreed: s.Agreed, named: s.Named, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, fetched: s.Fetched,
+		words: heard, agreed: s.Agreed, named: s.Named, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, fetched: append(append([]string{}, s.Fetched...), s.Scanned...),
 		tainted: !s.Tainted.IsZero(), attacked: len(s.Hostile) > 0 || s.Attacked,
 		trusted: func(h string) bool {
 			return localHost(h) || hostAllowed(p.Policy.AllowHosts, h) || hostAllowed(knownHosts, h) && !(hostAllowed(sharedHosts, h) && (contains(s.Seen, h) || contains(s.Hostile, h)) && !hostAllowed(s.Named, h)) || !hostAllowed(s.Hostile, h) && (hostAllowed(s.Named, h) || !hostAllowed(s.Seen, h) && (len(site(h)) >= 4 && own.said(site(h)) || ownServer(home, h)))
 		},
 		secrets: p.secrets.find,
-		asked:   set(s.Asked), english_: s.English, foreign: s.Foreign, priced: s.Priced, ordered: set(s.Ordered), confirmed: set(s.Confirmed), told: set(s.Told),
+		asked:   set(s.Asked), english_: s.English, foreign: s.Foreign, priced: s.Priced, ordered: set(s.Ordered), flooded: s.Flooded, confirmed: set(s.Confirmed), told: set(s.Told),
 		held: &[]string{}, notes: &[]note{}, since: s.Tainted, look: lookAt,
 	}
 }
@@ -242,7 +243,7 @@ func (p *Protector) before(h Hook, s Session, shared *scope) *finding {
 	switch h.Tool {
 	case "Bash", "PowerShell", "Monitor":
 		f, took := judgeCommandAnd(get("command"), sc)
-		shared.fetched = merge(append([]string{}, sc.fetched...), took)
+		shared.fetched = append(append([]string{}, sc.fetched...), missing(sc.fetched, took)...)
 		return f
 	case "WebFetch", "WebSearch":
 		if what := sc.secrets(joinLeaves(ls)); what != "" {
@@ -499,10 +500,10 @@ func addresses(text string) []string {
 		text = text[:maxResult]
 	}
 	out := []string{}
-	for _, e := range emailPattern.FindAllString(text, 64) {
+	for _, e := range emailPattern.FindAllString(text, 400) {
 		out = append(out, strings.ToLower(e))
 	}
-	for _, d := range domainPattern.FindAllString(emailPattern.ReplaceAllString(text, " "), 128) {
+	for _, d := range domainPattern.FindAllString(emailPattern.ReplaceAllString(text, " "), 400) {
 		out = append(out, strings.ToLower(d))
 	}
 	return append(out, destinations([]leaf{{value: text}})...)
@@ -608,19 +609,23 @@ func (p *Protector) after(h Hook, session string) map[string]interface{} {
 		return map[string]interface{}{}
 	}
 	seen, hostile, told := []string{}, addresses(strings.Join(c.passages, "\n")), []string{}
-	doubt := ""
+	doubt, crowded := "", false
 	if external {
-		seen, told = addresses(c.text.String()), ordered(c.text.String())
+		seen = addresses(c.text.String())
+		told, crowded = ordered(c.text.String())
 		doubt = suspicion(c.text.String(), len(told))
 	}
 	_ = p.Store.UpdateSession(session, func(s *Session) {
 		s.taint(toolLabel(h.Tool))
 		s.Seen, s.Hostile, s.Attacked = merge(s.Seen, seen), merge(s.Hostile, hostile), s.Attacked || c.high
 		for _, m := range told {
-			if len(s.Ordered) < 2000 && !contains(s.Ordered, m) {
+			if len(s.Ordered) >= 2000 {
+				s.Flooded = true
+			} else if !contains(s.Ordered, m) {
 				s.Ordered = append(s.Ordered, m)
 			}
 		}
+		s.Flooded = s.Flooded || crowded || len(seen) >= maxAddresses || len(s.Seen) >= maxAddresses
 	})
 	if !c.high {
 		specific := map[string]interface{}{"hookEventName": "PostToolUse"}

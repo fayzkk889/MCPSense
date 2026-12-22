@@ -364,6 +364,23 @@ func (l *shellLexer) run() {
 	l.endPipeline()
 }
 
+// wrapperValues are the options of programs that start another program whose
+// value is a word of its own, so it is not taken for that program's name.
+var wrapperValues = map[string][]string{
+	"sudo":     {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-r", "-t", "-U", "--user", "--group", "--host", "--prompt", "--chdir"},
+	"doas":     {"-u", "-C"},
+	"env":      {"-u", "-C", "--unset", "--chdir"},
+	"xargs":    {"-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--max-chars"},
+	"nice":     {"-n", "--adjustment"},
+	"ionice":   {"-c", "-n", "--class", "--classdata"},
+	"timeout":  {"-k", "-s", "--kill-after", "--signal"},
+	"gtimeout": {"-k", "-s", "--kill-after", "--signal"},
+	"stdbuf":   {"-i", "-o", "-e", "--input", "--output", "--error"},
+	"time":     {"-f", "-o", "--format", "--output"},
+	"exec":     {"-a"},
+	"parallel": {"-j", "-a", "-S", "-N", "-n", "-d", "-L", "-I", "-C", "--jobs", "--arg-file", "--sshlogin", "--delay", "--timeout", "--retries", "--joblog", "--colsep", "--results", "--workdir", "--tmpdir"},
+}
+
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // program returns a stage's effective program name and arguments, looking
@@ -381,7 +398,11 @@ func (s stage) program() (string, []string) {
 			}
 			words = words[1:]
 			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-				takesValue := (w == "sudo" || w == "doas") && (words[0] == "-u" || words[0] == "-g") || w == "xargs" && (words[0] == "-I" || words[0] == "-n" || words[0] == "-P") || w == "nice" && words[0] == "-n"
+				if w == "env" && (words[0] == "-S" || words[0] == "--split-string") && len(words) > 1 { // its value is the command
+					words = append(strings.Fields(words[1]), words[2:]...)
+					break
+				}
+				takesValue := contains(wrapperValues[w], words[0])
 				words = words[1:]
 				if takesValue && len(words) > 0 {
 					words = words[1:]

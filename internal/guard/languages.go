@@ -256,7 +256,8 @@ func answers(prompt string) (yes, no bool) {
 	for _, w := range yesAbroad {
 		w = strings.ReplaceAll(fold(w), "_", " ")
 		if []rune(w)[0] > 0x590 {
-			yes = yes || strings.HasPrefix(start, w)
+			// Korean 예 and 네 begin other words; Chinese and Japanese have no spaces.
+			yes = yes || strings.HasPrefix(start, w) && ([]rune(w)[0] < 0xAC00 || strings.HasPrefix(start, w+" "))
 		} else if len([]rune(w)) > 5 {
 			yes = yes || strings.HasPrefix(start, w)
 		} else {

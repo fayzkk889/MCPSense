@@ -269,6 +269,10 @@ type Session struct {
 	// Ordered are marks of what outside content told someone to pay, write to
 	// or delete.
 	Ordered []string `json:"ordered,omitempty"`
+	// Flooded is set when outside content held more addresses than fit here.
+	Flooded bool `json:"flooded,omitempty"`
+	// Scanned are marks of programs that were already looked at.
+	Scanned []string `json:"scanned,omitempty"`
 	// Held are marks of details waiting for the user's yes, Confirmed of those
 	// that got it, and Told of notices already given.
 	Held      []string `json:"held,omitempty"`
@@ -417,4 +421,31 @@ func (s *Store) RecentAudit(n int) ([]AuditRecord, error) {
 		}
 	}
 	return out, nil
+}
+
+// latest adds to a list and, when it is full, forgets the oldest entries.
+func latest(list, more []string, most int) []string {
+	for _, m := range more {
+		if !contains(list, m) {
+			list = append(list, m)
+		}
+	}
+	if extra := len(list) - most; extra > 0 {
+		list = list[extra:]
+	}
+	return list
+}
+
+// remember keeps what a command left behind. Programs already looked at are
+// kept apart, so that they never push out a download.
+func (s *Session) remember(more []string) {
+	fetched, scanned := []string{}, []string{}
+	for _, m := range more {
+		if strings.HasPrefix(m, "=") {
+			scanned = append(scanned, m)
+		} else {
+			fetched = append(fetched, m)
+		}
+	}
+	s.Fetched, s.Scanned = latest(s.Fetched, fetched, 2000), latest(s.Scanned, scanned, 500)
 }

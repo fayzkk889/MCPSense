@@ -25,6 +25,7 @@ type scope struct {
 	english_  bool            // the user wrote in English at least once
 	foreign   bool            // the user wrote in another language
 	priced    bool            // the user named a sum of money
+	flooded   bool            // more addresses came in than can be remembered
 	ordered   map[string]bool // marks of what outside content told someone to use
 	confirmed map[string]bool // marks of details the user said yes to
 	told      map[string]bool // marks of notices already given
@@ -325,7 +326,7 @@ type judge struct {
 	unpacked  map[string]bool   // folders with the contents of a download
 	cloned    map[string]bool   // folders with code fetched by git
 	scanned   map[string]bool   // programs already looked at
-	built     bool              // the session compiled something itself
+	built     map[string]bool   // folders where the session compiled something
 }
 
 // place names a file the same way wherever the command stands.
@@ -503,24 +504,24 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 				}
 			}
 		}
-		if bad := j.untrusted(o.hosts); bad != "" {
+		if bad := j.untrusted(o.hosts); bad != "" && !officialInstaller(all) {
+			got := []string{}
 			for i, a := range args {
 				switch {
 				case (a == "-o" || a == "--output" || strings.EqualFold(a, "-OutFile") || a == "--output-document" || shortFlags.MatchString(a) && (name == "curl" && strings.HasSuffix(a, "o") || name == "wget" && strings.HasSuffix(a, "O"))) && i+1 < len(args):
-					j.took = append(j.took, j.place(args[i+1]))
+					got = append(got, j.place(args[i+1]))
 				case a == "-O" || a == "--remote-name" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "O") && name != "wget" || name == "wget" && urlPattern.MatchString(a) && !wgetNames.MatchString(all):
 					for _, u := range urlPattern.FindAllString(all, 4) {
-						j.took = append(j.took, j.place(programName(u)))
+						got = append(got, j.place(programName(u)))
 					}
 				}
 			}
 			for _, w := range s.writes {
-				j.took = append(j.took, j.place(w))
+				got = append(got, j.place(w))
 			}
-			if !officialInstaller(all) {
-				for _, f := range j.took {
-					j.downloads[f] = true
-				}
+			j.took = append(j.took, got...)
+			for _, f := range got {
+				j.downloads[f] = true
 			}
 		}
 	}
