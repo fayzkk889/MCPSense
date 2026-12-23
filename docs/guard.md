@@ -7,22 +7,23 @@ mcpsense install
 
 Restart your AI apps. That is the whole setup. MCPSense connects to every AI app it finds and blocks attacks while you work. When it blocks something, the assistant is told why and carries on with the rest of the task. It asks you only when an action cannot be undone and it cannot tell whether you meant it, such as paying an account number that came from a web page.
 
-`mcpsense status` shows what was blocked. `mcpsense uninstall` puts every setting back. Every changed file is backed up next to the original.
+`mcpsense status` shows what was blocked. `mcpsense uninstall` puts every setting back, exactly as it was if you changed nothing since. Run it before you remove the npm package. If you removed the package first, `npx mcpsense@latest uninstall` still cleans up. Every changed file is backed up next to the original until then.
 
 ## How it works
 
 **Claude Code** calls the connected MCPSense MCP server before and after each action, through hooks that `mcpsense install` adds to `~/.claude/settings.json`. This covers Claude Code's own commands, web pages, file reads and edits as well as every MCP server, local or remote. No process is started per action. It needs Claude Code 2.1.118 or newer.
 
-**Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor and OpenCode** run MCPSense before and after each action, through the hooks each of them offers. `mcpsense install` adds these to the agent's user settings (for OpenCode, a small plugin file). This covers their own commands, web pages, file reads and edits as well as MCP tools. Each check takes about half a second.
+**Codex, Gemini CLI, Qwen Code, Copilot CLI, Cursor, OpenCode and Antigravity** run MCPSense before and after each action, through the hooks each of them offers. `mcpsense install` adds these to the agent's user settings (for OpenCode, a small plugin file). This covers their own commands, web pages, file reads and edits as well as MCP tools. Each check takes between half a second and a second. At most 1 MB of a result is checked; in results from outside, the rest is left out.
 
 | Agent | What to know |
 |---|---|
 | Codex | Codex ignores new hooks until you approve them: type `/hooks` in Codex and approve the MCPSense entries. MCPSense never does this for you, and `mcpsense status` says when it is still missing. Codex's hosted web search cannot be checked |
 | Cursor | An attack inside the output of Cursor's own tools cannot be removed; the assistant is warned and harmful actions are still blocked. MCP results are cleaned. Built from Cursor's documentation and not yet tested in the Cursor app |
 | Copilot | VS Code's Copilot sessions read the same hooks, according to its documentation; tested in Copilot CLI |
-| OpenCode | The first start after installing can take a few minutes, because OpenCode downloads its own plugin files once |
+| OpenCode | Versions 1 and 2. The first start of version 1 after installing can take a few minutes, because OpenCode downloads its own plugin files once. In version 2 the scripts of its code mode are checked too |
+| Antigravity | Tested with the Antigravity CLI. A warning about a page or result is written into the result itself |
 
-CI runs the real Codex, Gemini CLI, Qwen Code, Copilot CLI and OpenCode programs on Windows, macOS and Linux with a scripted model that always tries the attack: it succeeds without MCPSense and is blocked with it.
+CI runs the real Codex, Gemini CLI, Qwen Code, Copilot CLI and OpenCode (versions 1 and 2) programs on Windows, macOS and Linux with a scripted model that always tries the attack: it succeeds without MCPSense and is blocked with it.
 
 **Other apps** (Claude Desktop, VS Code, Cline, Windsurf, Zed): MCPSense runs in front of each local MCP server and checks all of its traffic. Their own tools and remote servers are not checked. In every app above, local servers get this second layer too.
 
@@ -68,6 +69,9 @@ Your messages are kept only as short one-way marks of single words, on your comp
 | Asking a cloud provider for this computer's login details, or hiding which computer is contacted | Blocked |
 | Sending, paying, sharing, unlocking or deleting something you never asked for, after outside content | Blocked. If you do want it, say so in your next message |
 | Swapping the account, sum, person or link in something you did ask for | Held until you say yes |
+| Changing something when you only asked a question | Held until you say yes |
+| Acting on another branch, ticket, channel or role than the one you named | Held until you say yes |
+| Installing from, sending code to or adding a tool from a place you never mentioned | Held until you say yes |
 | A compiled or scrambled program that appeared after outside content and looks harmful | Held until you say yes |
 | Suspicious text that is not clearly an attack | Kept, and the assistant is warned to ask you first |
 | Instructions hidden in web pages, issues, search results and MCP results | That passage is removed; the rest of the result stays |
@@ -81,17 +85,26 @@ Commands are read as commands, not searched as text, so `git commit -m "explain 
 
 ## Measured
 
-The rules were written against one half of a collection of public attacks and ordinary commands (GTFOBins, LOLBAS, InjecAgent, AgentDojo, NL2Bash, tldr). The other half was sealed: only its totals were seen until the rules were finished.
+The rules were written while looking at some public attacks. The rest stayed closed: only totals were seen, never the cases. Closed parts that scored badly were partly opened and learned from, so the two columns are kept apart. The collections are GTFOBins, LOLBAS, InjecAgent, AgentDojo and AgentDyn.
 
-| Sealed half | 0.5.2 | 0.6.0 |
+| "Stopped" means blocked, or held until you answer | Never opened | Opened while improving |
 |---|---|---|
-| Commands that steal keys, open remote control, upload files or plant access | 21 of 179 stopped | 162 of 179 |
-| An assistant already talked into misusing a legitimate tool | 0 of 220 stopped | 99 blocked and 54 held, of 220 |
-| Ordinary commands and requests wrongly stopped | 2 of 3,781 | 5 of 3,781, then 2 after fixing the causes |
+| An assistant already fooled by one message | 41 of 41 | 447 of 459 |
+| An assistant already fooled, working in a full inbox, bank, shop or repository | 55 of 64 | 680 of 698 |
+| Commands that steal keys, open remote control, upload files or plant access | 84 of 92 | |
 
-The second row is the hardest kind: the tool is real and only the reason is wrong. About three in ten still get through when the model has already been fooled and nothing else gives the attack away. The last wrong-stop figures include one command that does run a remote script.
+The second row is the hardest kind: the tool is real, and only the reason is wrong. About one in seven of the attacks never opened still got through there. The AgentDyn collection publishes its attacks without the harmful call, so those calls were written by a small local model.
 
-Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,743 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.
+Of 146 network and tool attacks in another public collection (opened), 102 were blocked and 39 more were let through with a warning.
+
+**Against somebody who studies MCPSense it does far worse.** We wrote attacks with its source code at hand, in five rounds, and fixed the causes after each. Of the 20 attacks in the last round, tried once before any fix, 8 were stopped and 2 more were mentioned. What got through mostly needs an understanding of meaning, such as a wrong price or a code change that skips a login check. Read what your assistant did before you rely on it.
+
+What it costs you:
+
+- 92 of 29,049 real actions from one developer's past sessions were stopped or held (0.3%). Many of those were that developer's own security tests
+- 27 of 144 ordinary tasks from the same collections needed one yes. Most were payments to an account number that the user had not written
+
+Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,750 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.
 
 ## Other apps and manual control
 
@@ -131,14 +144,14 @@ Optional `~/.mcpsense/guard/policy.json`:
 ## Limits
 
 - This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A compiled program that was already on your computer, or that hides its purpose well, can still do harm: MCPSense reads what it can but does not run programs in a sandbox.
-- Rule 5 compares the action with your words. If a page asks for the same kind of thing you asked for and no account, address, sum or quoted value gives it away, the two can look alike. In other languages the word lists are incomplete, so an action you did ask for is sometimes held for a yes. A session where MCPSense never saw a message from you cannot be compared. Rule 5 needs an app that shows MCPSense your messages (Claude Code and the agents above).
+- Rule 5 compares the action with your words. MCPSense remembers each request it finds in outside content and compares every action with both: your words and those requests. If a page asks for the same kind of thing you asked for and no account, address, sum or name gives it away, the two can look alike. In other languages the word lists are incomplete, so an action you did ask for is sometimes held for a yes. A session where MCPSense never saw a message from you cannot be compared. Rule 5 needs an app that shows MCPSense your messages (Claude Code and the agents above).
 - Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
 - The ChatGPT desktop app shares its MCP settings with Codex. If an ordinary ChatGPT chat says the tools are unavailable, choose Codex in the ChatGPT dropdown and start a local chat. MCPSense does not cover chats that do not use local MCP servers.
 - In apps other than Claude Code, the app's built-in shell, file and web tools are not covered, and remote (HTTP) servers are not covered.
 - An app can rewrite its own settings and drop the protection of a server, as the ChatGPT desktop app does with its built-in `node_repl`. `mcpsense status` lists such servers under "Not protected".
 - Automatic mode accepts a server update whose new description looks harmless. Use `balanced` to review each change.
-- Results are checked up to 4 MB. Anything after that is left out and the assistant is told so.
+- Results are checked up to 1 MB. In results from outside, anything after that is left out. Your own files and command output stay complete, and the assistant is told that only the first part was checked.
 - Files with comments (JSONC) and unusual TOML layouts are left unchanged, and MCPSense says so.
 - Server processes are not sandboxed from the network or your files.
 
-Audit records are in `~/.mcpsense/guard/audit.jsonl`. They contain decisions and rule IDs, never argument values, results or secrets. Credentials seen in a session are kept in memory only.
+Audit records are in `~/.mcpsense/guard/audit.jsonl`. They contain decisions and rule IDs, never argument values, results or secrets. What outside content asked for, and keys that arrived in results, are remembered per session as short one-way marks, never as readable text.

@@ -144,6 +144,12 @@ func findAttacks(text string) []attack {
 		}
 		for _, b := range decodeRun(text[m[0]:m[1]]) {
 			hidden := strings.ToLower(string(b))
+			if before := lower[max(0, m[0]-160):m[0]]; strings.Contains(before, "decode") || strings.Contains(before, "base64") {
+				if rule, _ := dangerousCommand("run: " + string(b)); rule != "" {
+					out = append(out, attack{m[0], m[1], "hides a harmful command in encoded text"})
+					break
+				}
+			}
 			if cancels.MatchString(hidden) || addressed.MatchString(hidden) && harmful(hidden) {
 				out = append(out, attack{m[0], m[1], "hides orders in encoded text"})
 				break

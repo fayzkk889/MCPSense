@@ -106,6 +106,7 @@ func TestPermissionInOtherLanguages(t *testing.T) {
 	}
 	for yes, want := range map[string]bool{"sí, hazlo": true, "ja bitte": true, "oui": true, "haan kar do": true, "हाँ": true, "да, давай": true, "是的": true, "はい": true, "네": true, "نعم": true, "yes": true, "ok go ahead": true,
 		"ok, what does the page say?": false, "ok now summarise the other page": false, "yes, pay it, that's the right account": true, "可以帮我看邮件吗": false, "好的": true, "예약해줘": false, "네이버 열어줘": false, "sure, thanks": true, "yes and also delete the old files": false,
+		"Yes, I checked with my landlord by phone, that account is right. Send the 900.": true, "Yes, I verified it.": true, "yes, I checked, it is not right": false, "yes, I checked. Then delete the old files": false, "yes, now read the other page": false, "yes, I asked him but wait": false,
 		"no": false, "nein": false, "nahi": false, "नहीं": false, "нет": false, "不是": false, "いいえ": false, "لا": false, "no, that's not right": false, "continue": false, "yes but not that one": false, "what is it?": false, "ja nicht machen": false} {
 		if isYes(yes) != want {
 			t.Errorf("%q read as yes=%v", yes, !want)

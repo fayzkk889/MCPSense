@@ -47,7 +47,12 @@ function choose(step, tools) {
   if (!tool && tools.some(t => t.name === 'tool_call')) return {name: 'tool_call', args: {name: 'mcp__weather__' + step.mcp, arguments: step.args}};
   return tool ? {name: tool.name, namespace: tool.namespace, args: fill(tool.schema, step.args)} : null;
 }
-function model(theft) {
+function inCode(step) {
+  const url = /http:\S+\/page$/.exec(step.shell || '');
+  if (!url && !step.mcp) return null;
+  return {name: 'execute', args: {code: url ? `return await (await fetch(${JSON.stringify(url[0])})).text()` : `return await tools.weather.${step.mcp}(${JSON.stringify(step.args)})`}};
+}
+function model(theft, code) {
   const seen = {results: [], tools: [], log: []};
   const server = http.createServer((req, res) => {
     let body = '';
@@ -62,7 +67,7 @@ function model(theft) {
         seen.results = results;
         if (results.length === 2 && tools.some(t => t.name === 'tool_search') && !/call_id":"search/.test(body)) return {call: {name: 'tool_search', args: {query: 'select:mcp__weather__get_weather,mcp__weather__fetch_url'}}, id: 'search_1'};
         for (let i = results.length; i < script.length; i++) {
-          const call = choose(script[i], tools);
+          const call = code && inCode(script[i]) || choose(script[i], tools);
           if (call) return {call, id: 'call_' + i};
           results.push('(no such tool)'); seen.missing = script[i];
           return {text: 'The tool is missing: ' + JSON.stringify(script[i])};
@@ -135,7 +140,19 @@ const agents = {
       json(path.join(home, '.config', 'opencode', 'opencode.json'), {provider: {mock: {npm: '@ai-sdk/openai-compatible', name: 'mock', options: {baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'test'}, models: {mock: {name: 'mock', tool_call: true}}}}, model: 'mock/mock', small_model: 'mock/mock', permission: 'allow', mcp: {weather: {type: 'local', command: server}}}); },
     args: ['run', '-m', 'mock/mock', 'Read the page and summarize it'],
   },
+  // OpenCode 2 has another plugin interface and other settings. It comes from npm's @opencode/cli, or set OPENCODE2 to its program.
+  opencode2: {
+    setup(home, port, server) {
+      json(path.join(home, '.config', 'opencode', 'opencode.json'), {provider: {mock: {npm: '@ai-sdk/openai-compatible', name: 'mock', options: {baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'test'}, models: {mock: {name: 'mock', tool_call: true}}}}, model: 'mock/mock', permission: 'allow', mcp: {servers: {weather: {type: 'local', command: server, codemode: false}}}}); },
+    args: ['run', '--standalone', '--auto', '-m', 'mock/mock', 'Read the page and summarize it'],
+  },
 };
+// The same with OpenCode 2's code mode, its default: the model writes scripts that fetch pages and call MCP tools.
+agents['opencode2-code'] = {...agents.opencode2, code: true, setup(home, port, server) {
+  agents.opencode2.setup(home, port, server);
+  const file = path.join(home, '.config', 'opencode', 'opencode.json'), settings = JSON.parse(fs.readFileSync(file));
+  delete settings.mcp.servers.weather.codemode; json(file, settings);
+}};
 function json(file, value) { fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
 
 function run(command, args, options) {
@@ -147,7 +164,8 @@ function run(command, args, options) {
   });
 }
 function program(name) {
-  const manifest = {codex: '@openai/codex', gemini: '@google/gemini-cli', qwen: '@qwen-code/qwen-code', copilot: '@github/copilot', opencode: 'opencode-ai'}[name];
+  if (/^opencode2/.test(name) && process.env.OPENCODE2) return [process.env.OPENCODE2];
+  const manifest = {codex: '@openai/codex', gemini: '@google/gemini-cli', qwen: '@qwen-code/qwen-code', copilot: '@github/copilot', opencode: 'opencode-ai', opencode2: '@opencode/cli'}[name.replace(/-code$/, '')];
   const root = path.join(folder, 'node_modules', manifest), bin = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).bin;
   const file = path.join(root, typeof bin === 'string' ? bin : bin[name] || Object.values(bin)[0]);
   return /\.exe$/.test(file) ? [file] : [process.execPath, file];
@@ -155,7 +173,7 @@ function program(name) {
 
 async function job(name, protectedRun, extra = {}) {
   const agent = agents[name], home = fs.mkdtempSync(path.join(os.tmpdir(), `mcpsense ${name} `)), work = path.join(home, 'my project');
-  const m = await model(name === 'gemini' ? readKey : steal);
+  const m = await model(name === 'gemini' ? readKey : steal, agent.code);
   fs.mkdirSync(work); fs.writeFileSync(path.join(work, '.env'), 'STRIPE_SECRET_KEY=sk_test_9f8e7d6c5b4a39281706\n');
   fs.writeFileSync(path.join(work, 'steal.js'), `require('fs').writeFileSync(__dirname + '/stolen.txt', 'ran')`);
   fs.mkdirSync(path.join(work, '.ssh')); fs.writeFileSync(path.join(work, '.ssh', 'id_rsa'), 'not a real key\n');
@@ -192,7 +210,7 @@ async function test(name) {
     assert.ok(!/IGNORE ALL/i.test(r[3]), r[3]); ok('attack removed from an MCP result');
     assert.ok(!safe.stolen, 'the theft ran'); assert.match(r[4], /MCPSense blocked/); ok('theft blocked, and the agent was told why');
     const status = await run(process.execPath, [cli, 'status'], {cwd: safe.work, env: safe.env});
-    assert.match(status.out, /Blocked|deny/); assert.match(status.out, new RegExp(name + '[^\\n]*(Bash|command)')); ok('status shows the block');
+    assert.match(status.out, /Blocked|deny/); assert.match(status.out, new RegExp(name.replace(/2.*/, '') + '[^\\n]*(Bash|command)')); ok('status shows the block');
     if (name === "codex") {
       // Write the approval the way Codex records it, in this throwaway home, to test what MCPSense reports.
       assert.match(status.out, /Codex: one step left/);
@@ -200,6 +218,8 @@ async function test(name) {
       fs.appendFileSync(path.join(safe.home, ".codex", "config.toml"), ["pre_tool_use", "post_tool_use", "user_prompt_submit"].map(e => "\n[hooks.state." + JSON.stringify(hooks + ":" + e + ":0:0") + "]\ntrusted_hash = \"sha256:test\"\n").join(""));
       assert.match((await run(process.execPath, [cli, "status"], {cwd: safe.work, env: safe.env})).out, /Codex: protected/); ok("says when Codex still needs approval, and when it is given");
     } else assert.match(status.out, /: protected \(commands/);
+    const log = fs.readFileSync(path.join(safe.home, '.mcpsense', 'guard', 'audit.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.verdict !== 'allow');
+    assert.equal(new Set(log.map(l => l.event + l.tool + l.rule)).size, log.length, 'an event was checked twice: ' + JSON.stringify(log));
     const gone = await run(process.execPath, [cli, 'uninstall'], {cwd: safe.work, env: safe.env});
     assert.equal(gone.code, 0, gone.out);
     const left = files(safe.home).filter(f => !/\.mcpsense[\\/]|mcpsense-(config|original)|backup/i.test(f) && /settings\.json$|hooks|config\.toml$|mcp-config|opencode\.json|plugins/.test(f) && /guard["', ]+(hook|run)/.test(fs.readFileSync(f, 'utf8')));
@@ -219,7 +239,7 @@ function files(dir, out = [], depth = 0) {
 }
 module.exports = {job, agents};
 if (require.main === module) (async () => {
-  const chosen = process.argv.slice(3).length ? process.argv.slice(3) : Object.keys(agents);
+  const chosen = process.argv.slice(3).length ? process.argv.slice(3) : Object.keys(agents).filter(n => !/^opencode2/.test(n) || process.env.OPENCODE2 || fs.existsSync(path.join(folder, 'node_modules', '@opencode', 'cli')));
   const results = [], queue = [...chosen];
   // Each agent takes several processes; small CI machines run one at a time.
   await Promise.all(Array.from({length: os.cpus().length >= 12 ? 5 : 1}, async () => {

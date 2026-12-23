@@ -414,6 +414,22 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// openCodeServers returns the servers OpenCode 2 keeps under mcp.servers, or
+// nil. OpenCode 2 also reads version 1's layout, with servers right under mcp,
+// where "servers" could be the name of one.
+func openCodeServers(mcp map[string]interface{}) map[string]interface{} {
+	nested, ok := mcp["servers"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	_, kind := nested["type"].(string)
+	_, enabled := nested["enabled"].(bool)
+	if kind || enabled {
+		return nil
+	}
+	return nested
+}
+
 func openCodeProjectConfig(root string) (string, error) {
 	jsonPath := filepath.Join(root, "opencode.json")
 	jsoncPath := filepath.Join(root, "opencode.jsonc")
@@ -453,7 +469,7 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 		return "", false, fmt.Errorf("client configuration must be a regular non-symlink file")
 	}
 	var document map[string]interface{}
-	if exists {
+	if exists && (isTOML || len(bytes.TrimSpace(original)) > 0) { // some apps create an empty file
 		if isTOML {
 			err = toml.Unmarshal(original, &document)
 		} else {
@@ -463,6 +479,9 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 			if err == nil && !json.Valid(original) {
 				err = fmt.Errorf("invalid JSON configuration")
 			}
+		}
+		if err != nil && !isTOML && commentedJSON(original) {
+			return "", false, fmt.Errorf("this settings file has comments, which MCPSense does not rewrite. Use mcp config for a manual snippet")
 		}
 		if err != nil || document == nil {
 			return "", false, fmt.Errorf("existing client configuration is invalid; it was preserved. Use mcp config for a manual snippet")
@@ -496,12 +515,8 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 		}
 	}
 	if key == "mcp" {
-		if nested, ok := servers["servers"].(map[string]interface{}); ok {
-			_, kind := nested["type"].(string)
-			_, enabled := nested["enabled"].(bool)
-			if !kind && !enabled {
-				return "", false, fmt.Errorf("existing OpenCode settings use mcp.servers; use --client opencode-v2")
-			}
+		if nested := openCodeServers(servers); nested != nil {
+			parent, key, servers = servers, "servers", nested
 		}
 	}
 	if value, ok := servers["mcpsense"]; ok {
@@ -569,13 +584,13 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 		if currentErr != nil || !bytes.Equal(original, current) {
 			return "", false, fmt.Errorf("client settings changed during setup; retry with the current file")
 		}
-		saved, saveErr := os.CreateTemp(nodebridge.Dir(path), ".mcpsense-original-*")
+		copied, saveErr := os.CreateTemp(nodebridge.Dir(path), saved(path))
 		if saveErr != nil {
 			return "", false, saveErr
 		}
-		backup = saved.Name()
-		_, writeErr := saved.Write(original)
-		closeErr := saved.Close()
+		backup = copied.Name()
+		_, writeErr := copied.Write(original)
+		closeErr := copied.Close()
 		if writeErr != nil || closeErr != nil {
 			return backup, false, fmt.Errorf("could not complete configuration backup")
 		}

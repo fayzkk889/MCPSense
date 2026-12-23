@@ -41,7 +41,7 @@ Default locations: Cursor uses `~/.cursor/mcp.json`; VS Code uses the approved p
 
 VS Code currently forwards eligible `.vscode/mcp.json` entries to its Copilot runtime. `--client copilot` writes the direct portable Copilot configuration instead. The [VS Code format reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) explains that distinction; Claude Desktop locations follow the [official local-server guide](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
-OpenCode uses the selected project's `opencode.json` or `opencode.jsonc`. Use `--client opencode` for OpenCode 1.x and `--client opencode-v2` for the [V2 configuration format](https://opencode.ai/docs/mcp-servers/). If both files exist, pass `--config` with the one your project uses. With MCPSense 0.5.0, use the generic snippet below and place the executable followed by its arguments in OpenCode's local server `command` array.
+OpenCode uses the selected project's `opencode.json` or `opencode.jsonc`. `--client opencode` works for OpenCode 1 and 2 and follows the layout your file already has; `--client opencode-v2` starts a new file in the [version 2 layout](https://opencode.ai/docs/mcp-servers/). If both files exist, pass `--config` with the one your project uses. With MCPSense 0.5.0, use the generic snippet below and place the executable followed by its arguments in OpenCode's local server `command` array.
 
 For another location, add `--config /path/to/settings`. JSON client files must be valid JSON; files containing comments, invalid settings, symlinks, or incompatible Codex inline tables are preserved with an error. Generate a snippet and merge it in your editor:
 

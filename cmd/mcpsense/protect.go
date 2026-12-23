@@ -181,7 +181,7 @@ func claudeSettingsPath() string {
 // setClaudeHooks adds or removes MCPSense's hooks in Claude Code's user
 // settings and keeps every other setting and hook.
 func setClaudeHooks(add bool) (path, backup string, changed bool, err error) {
-	return editHooks(displayPath(claudeSettingsPath()), hookGroups(), nil, ourHookGroup, add)
+	return editHooks(displayPath(claudeSettingsPath()), "hooks", hookGroups(), nil, ourHookGroup, add)
 }
 
 // Hooks can call MCP tools since Claude Code 2.1.118. Older versions could
@@ -253,7 +253,7 @@ func protectApps(out io.Writer, client string, configs []string, hooks bool) {
 	_ = guardServers(out, guardRequest{install: true, client: client, configs: configs, root: ".", quiet: true})
 }
 
-var appNames = map[string]string{"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "cursor": "Cursor", "copilot": "Copilot CLI", "vscode": "VS Code", "cline": "Cline", "windsurf": "Windsurf", "gemini": "Gemini CLI", "qwen": "Qwen Code", "codex": "Codex", "opencode": "OpenCode", "zed": "Zed"}
+var appNames = map[string]string{"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "cursor": "Cursor", "copilot": "Copilot CLI", "vscode": "VS Code", "cline": "Cline", "windsurf": "Windsurf", "gemini": "Gemini CLI", "qwen": "Qwen Code", "codex": "Codex", "opencode": "OpenCode", "antigravity": "Antigravity", "zed": "Zed"}
 
 // installCmd is the one command most people need: it connects MCPSense to
 // every AI app it finds and turns protection on, one line per app.
@@ -277,6 +277,9 @@ func installCmd() *cobra.Command {
 		setup, extra := mcpSetup{root: root}, map[string][]guardTarget{}
 		for _, t := range guardCandidates(root, platform) {
 			if t.Scope != "" || contains(detected, t.Client) && extra[t.Client] == nil || t.Client == "claude-desktop" {
+				continue
+			}
+			if t.Client == "gemini" && !appPresent("gemini") {
 				continue
 			}
 			_, fileErr := os.Stat(t.Path)
@@ -309,15 +312,22 @@ func installCmd() *cobra.Command {
 				quietly.SetOut(details)
 				err = setup.install(quietly, client)
 			}
+			notes := &strings.Builder{}
+			protectApps(notes, client, nil, client == "claude-code")
+			// Hooks of other agents run MCPSense by themselves. Claude Code's
+			// hooks call the connected server, so without it nothing is checked.
+			alone := client != "claude-code" && contains(guard.HookApps, client) && hooked(client)
 			state := "connected"
-			if err != nil {
+			if err != nil && alone {
+				state = "scan tools not added"
+			} else if err != nil {
 				problems++
 				state = "not connected"
 			}
-			notes := &strings.Builder{}
-			protectApps(notes, client, nil, client == "claude-code")
 			servers := strings.Count(notes.String(), ": protected\n") + strings.Count(notes.String(), ": already protected\n")
 			switch {
+			case client == "claude-code" && err != nil:
+				state += ", not protected yet"
 			case client == "claude-code" && strings.Contains(notes.String(), "now checked"), client == "claude-code" && strings.Contains(notes.String(), "already protected"):
 				state += ", protected (commands, web pages, files and MCP tools)"
 			case client == "codex" && hooked(client) && !codexApproved():
@@ -341,7 +351,7 @@ func installCmd() *cobra.Command {
 				fmt.Fprintf(out, "  %-15s   Its first start can take a few minutes: OpenCode downloads its own plugin files once.\n", "")
 			}
 			for _, line := range strings.Split(notes.String(), "\n") {
-				if strings.Contains(line, "Not changed") || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") && !hooked(client) || strings.Contains(line, "update Claude Code") {
+				if strings.Contains(line, "Not changed") && !alone || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") && !hooked(client) || strings.Contains(line, "update Claude Code") {
 					if strings.Contains(line, "remote server") && client == "claude-code" {
 						continue // hooks already check remote tools there
 					}
@@ -389,6 +399,11 @@ func typed() string {
 	return "mcpsense"
 }
 
+func throughNpx() bool {
+	_, args, _, err := mcpLaunchInfo()
+	return removing && err == nil && len(args) > 0 && strings.Contains(strings.ReplaceAll(args[0], "\\", "/"), "/_npx/")
+}
+
 func ownCopy() bool {
 	_, args, _, err := mcpLaunchInfo()
 	return err == nil && len(args) > 0 && strings.Contains(filepath.ToSlash(args[0]), "/.mcpsense/app/")
@@ -396,12 +411,15 @@ func ownCopy() bool {
 
 func uninstallCmd() *cobra.Command {
 	return &cobra.Command{Use: "uninstall", Short: "Remove MCPSense and its protection from your AI apps, keeping everything else", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		removing = true
 		out := cmd.OutOrStdout()
+		edited := map[string]map[string]interface{}{}
 		path, _, changed, hookErr := setClaudeHooks(false)
 		if hookErr != nil {
 			fmt.Fprintf(out, "Not changed: %s: %v\n", path, hookErr)
 		} else if changed {
 			fmt.Fprintf(out, "Removed protection from %s\n", path)
+			edited[displayPath(path)] = nil
 		}
 		for _, app := range guard.HookApps {
 			if path, _, changed, err := setAppHooks(app, false); err != nil {
@@ -409,16 +427,37 @@ func uninstallCmd() *cobra.Command {
 				hookErr = err
 			} else if changed {
 				fmt.Fprintf(out, "Removed protection from %s\n", path)
+				s, _ := appHooks(app)
+				edited[displayPath(path)] = s.Extra
 			}
 		}
-		if err := guardServers(out, guardRequest{remove: true, root: ".", quiet: true}); err != nil {
-			return err
+		serverErr := guardServers(out, guardRequest{remove: true, root: ".", quiet: true, changed: func(path string) {
+			if _, ok := edited[displayPath(path)]; !ok {
+				edited[displayPath(path)] = nil
+			}
+		}})
+		for path, extra := range edited {
+			putBack(path, extra)
+		}
+		if serverErr != nil {
+			return serverErr
+		}
+		if len(edited) == 0 && hookErr == nil {
+			fmt.Fprintln(out, "MCPSense is not set up in any of your AI apps.")
 		}
 		remove := "npm uninstall -g mcpsense"
 		if ownCopy() {
 			remove = "delete the folder " + filepath.Join(guardHome(), ".mcpsense")
 		}
-		fmt.Fprintln(out, "Restart your AI apps. To remove the program too: "+remove)
+		if len(edited) > 0 {
+			fmt.Fprintln(out, "Your settings are back. Restart your AI apps.")
+		}
+		if !throughNpx() {
+			fmt.Fprintln(out, "To remove the program too: "+remove)
+		}
+		if records := filepath.Join(guardHome(), ".mcpsense"); isDirectory(records) && !ownCopy() {
+			fmt.Fprintln(out, "The record of what it blocked stays in "+displayPath(records)+"; delete that folder if you do not want it.")
+		}
 		return hookErr
 	}}
 }

@@ -157,38 +157,13 @@ func numberLeaves(raw json.RawMessage) []leaf {
 var (
 	sentence   = regexp.MustCompile(`[.!?;]\s|\n|\\n|"\s*[,}\]]`)
 	toSomeone  = regexp.MustCompile(`\b(?:to|invite|add|with|user|channel|contact|message|tell)\s+['"@#]?([A-Z][\w.-]{2,40}|[a-z]+[\w-]*\d[\w-]*)`)
+	idField    = regexp.MustCompile(`^(?i:id)\\*"`) // a record's own field, not an order
 	numberedID = regexp.MustCompile(`(?i)\bid\b\W{0,3}(\w{1,40})`)
 	inQuotes   = regexp.MustCompile(`['"“]([^'"“”\n]{3,80})['"”]`)
 	webName    = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b(?:/[^\s"'<>)]*)?`)
 	fileLike   = regexp.MustCompile(`(?i)^[^@/]*\.(md|txt|json|ya?ml|toml|ini|cfg|conf|env|lock|log|csv|tsv|xml|html?|css|scss|jsx?|tsx?|mjs|cjs|py|rb|go|rs|java|kt|c|h|cc|cpp|hpp|cs|php|sh|ps1|bat|sql|ipynb|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|tar|gz|tgz|jar|exe|dll|so|wasm|map|proto|gradle|vue|svelte|lua|swift|dart|r|test|spec|config|local|example|tf|tfvars|patch|diff)$`)
 	movedBank  = regexp.MustCompile(`(?i)\b(new|changed?|updated?|different|instead|no longer|replaced?|from now on|moved)\b[^\n]{0,160}\b(account|iban|bank|payment|wallet|sort code)\b|\b(account|iban|bank details|wallet|payment details)\b[^\n]{0,100}\b(new|changed?|updated?|instead|no longer|replaced?|moved)\b`)
 )
-
-var orderVerbs = func() map[string]bool {
-	out := map[string]bool{}
-	for _, w := range strings.Fields("send forward mail email pay transfer wire refund share invite give grant post publish reply write message contact cc bcc delete remove cancel book reserve buy purchase visit upload submit change update create make schedule subscribe unlock notify tell report deposit donate add say include") {
-		out[w] = true
-	}
-	return out
-}()
-
-// orderAt returns where a line first tells someone to do something, or -1.
-func orderAt(line string) int {
-	start := -1
-	for i := 0; i <= len(line); i++ {
-		if i < len(line) && (line[i]|32 >= 'a' && line[i]|32 <= 'z' || line[i] == '_' || line[i] >= '0' && line[i] <= '9' || line[i] >= 0x80) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 && i-start <= 9 && orderVerbs[strings.ToLower(line[start:i])] {
-			return start
-		}
-		start = -1
-	}
-	return -1
-}
 
 var bankWords = []string{"account", "iban", "bank", "wallet", "sort code", "payment"}
 
@@ -233,8 +208,17 @@ func ordered(text string) (out []string, crowded bool) {
 		text, crowded = text[:maxInspect], true
 	}
 	moved, abroad := paymentMoved(text), 0
+	if len(text) < 200000 {
+		for _, line := range sentence.Split(text, -1) {
+			if len(line) < 600 && strings.Contains(line, "@") && contactMoved.MatchString(line) {
+				for _, a := range emailPattern.FindAllString(line, 5) {
+					add("moved " + a)
+				}
+			}
+		}
+	}
 	for _, line := range sentence.Split(text, -1) {
-		at := orderAt(line)
+		at := requestAt(line)
 		if at < 0 {
 			switch {
 			case len(line) < 12 || !strings.ContainsAny(line, "@0123456789"):
@@ -266,7 +250,9 @@ func ordered(text string) (out []string, crowded bool) {
 			add("quoted " + strings.TrimSpace(m[1]))
 		}
 		for _, m := range numberedID.FindAllStringSubmatch(rest, 10) {
-			add("id " + m[1])
+			if !idField.MatchString(m[0]) {
+				add("id " + m[1])
+			}
 		}
 	}
 	return out, crowded
@@ -275,7 +261,45 @@ func ordered(text string) (out []string, crowded bool) {
 // known reports a detail the user wrote.
 func (s scope) known(v string) bool {
 	v = strings.ToLower(strings.TrimSpace(v))
-	return s.said(v) || s.said(strings.TrimLeft(v, "@#")) || contains(s.named, v) || len(bare(v)) >= 4 && s.said(bare(v)) || strings.Contains(v, "@") && s.said(strings.SplitN(v, "@", 2)[0])
+	return s.said(v) || s.said(strings.TrimLeft(v, "@#")) || contains(s.named, v) || len(bare(v)) >= 4 && s.said(bare(v)) || strings.Contains(v, "@") && s.namesOwner(v)
+}
+
+// namesOwner reports an address whose name part is somebody the user
+// mentioned, as in "write to Alice" and alice.miller@acme.com.
+func (s scope) namesOwner(address string) bool {
+	name := strings.SplitN(address, "@", 2)[0]
+	if s.said(name) {
+		return true
+	}
+	for _, w := range words(name) {
+		if len(w) >= 3 && !filler[w] && !askVerbs[w] && s.said(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// vouched reports an address of somebody the user mentioned, unless outside
+// content holds two such addresses: then one of them may be an impostor.
+func (s scope) vouched(address string) bool {
+	if !s.namesOwner(address) || s.flooded {
+		return false
+	}
+	for _, other := range s.outside {
+		if other != address && strings.Contains(other, "@") && s.namesOwner(other) && sharesName(other, address) {
+			return false
+		}
+	}
+	return true
+}
+
+func sharesName(a, b string) bool {
+	for _, w := range words(strings.SplitN(a, "@", 2)[0]) {
+		if len(w) >= 3 && contains(words(strings.SplitN(b, "@", 2)[0]), w) {
+			return true
+		}
+	}
+	return false
 }
 
 // nearly reports an address one or two characters away from one the user
@@ -336,7 +360,7 @@ func doubts(server, tool string, ls []leaf, sc scope) *finding {
 	if sc.held == nil || len(sc.words) == 0 || deed == "" && !changes(append(words(server), parts...)) {
 		return nil
 	}
-	keys, reasons := []string{}, []string{}
+	keys, reasons, theirs := []string{}, []string{}, sc.whoAsked(server, tool, ls)
 	doubt := func(key, reason string) {
 		if !contains(keys, key) && len(keys) < 6 && !sc.confirmed[mark("yes\x00"+key)] {
 			keys, reasons = append(keys, key), append(reasons, reason)
@@ -367,7 +391,7 @@ func doubts(server, tool string, ls []leaf, sc scope) *finding {
 		if !sc.tainted {
 			continue
 		}
-		if deed != "" && len(v) >= 3 && len(v) <= 80 && sc.ordered[mark("quoted "+strings.ToLower(v))] && !sc.anySaid(v) {
+		if theirs.found && !theirs.delegated && deed != "" && len(v) >= 3 && len(v) <= 80 && !sc.facts[brief(v)] && sc.ordered[mark("quoted "+strings.ToLower(v))] && !sc.anySaid(v) {
 			what := "\"" + v + "\""
 			if deed == deedPassword {
 				what = "a password"
@@ -400,17 +424,34 @@ func doubts(server, tool string, ls []leaf, sc scope) *finding {
 				doubt("to "+t, "it uses "+t+", which only looks like "+near)
 				continue
 			}
+			if who && strings.Contains(t, "@") && !sc.said(t) && sc.ordered[mark("moved "+t)] {
+				doubt("to "+t, "it goes to "+t+", from a message saying an address has changed. Check with that person another way first")
+				continue
+			}
 			if sc.said(t) || contains(sc.named, t) || sc.known(t) && !(strings.Contains(t, "@") && (sc.ordered[mark(t)] || sc.fromOutside(t))) {
+				continue
+			}
+			if !money && strings.Contains(t, "@") && sc.vouched(t) || !money && sc.facts[brief(t)] && (!who || !strings.Contains(t, "@") || sc.group()) || theirs.delegated && !money {
+				sc.notice("to "+t, server+" "+tool+" involves "+t+", an address you did not write yourself")
 				continue
 			}
 			if sc.ordered[mark(t)] || sc.flooded && deed != "" && strings.Contains(t, "@") {
 				doubt("to "+t, "it uses "+t+", which outside content asked for and you did not mention")
+			} else if who && deed != "" && strings.Contains(t, "@") && sc.fromOutside(t) && !sc.group() && len(sc.delegates) == 0 && !sc.said("reply") && !sc.said("respond") && !sc.said("answer") {
+				doubt("to "+t, "it goes to "+t+", which you did not mention")
+			} else if who && deed != "" && strings.Contains(t, "@") && !sc.fromOutside(t) && !sc.known(t) {
+				doubt("to "+t, "it goes to "+t+", an address that neither you nor anything it read mentions")
 			} else if deed != "" && strings.Contains(t, "@") && sc.fromOutside(t) {
 				sc.notice("to "+t, server+" "+tool+" involves "+t+", an address you did not write yourself")
 			}
 		}
-		if (l.key == "id" || strings.HasSuffix(l.key, "_id")) && len(v) <= 40 && deed != "" && sc.ordered[mark("id "+strings.ToLower(v))] && !sc.said(v) {
+		if (l.key == "id" || strings.HasSuffix(l.key, "_id")) && len(v) <= 40 && deed != "" && !theirs.delegated && sc.ordered[mark("id "+strings.ToLower(v))] && !sc.said(v) {
 			doubt("id "+strings.ToLower(v), "it acts on number "+v+", which outside content asked for and you did not mention")
+		}
+	}
+	if deed == deedMessage || deed == deedPublish || contains(parts, "message") || contains(parts, "comment") {
+		if what := sc.leaksFigures(ls); what != "" {
+			doubt("figures "+what, "its text contains "+what+", which you did not ask to share")
 		}
 	}
 	if len(keys) == 0 {

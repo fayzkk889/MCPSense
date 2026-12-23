@@ -34,6 +34,16 @@ type scope struct {
 	notes     *[]note         // collects notices
 	since     time.Time       // when outside content was first read
 	look      func(path string) program
+	stems     map[string]bool // marks of the user's words in their simplest form
+	requests  []Request       // what outside content asked for
+	delegates []string        // whose requests the user wants carried out
+	followed  map[string]bool // requests in outside content that earlier steps began
+	private   bool            // passwords or keys were read in this session
+	looking   bool            // the user only asked for information
+	literals  []string        // marks of exact names and numbers the user gave
+	facts     map[string]bool // marks of details given as plain information
+
+	confidential map[string]bool // marks of figures from confidential documents
 }
 
 // finding is one harmful action, with a reason fit to show people.
@@ -82,7 +92,7 @@ var (
 	bareHost       = regexp.MustCompile(`(?i)^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?].*)?$`)
 	remoteSpec     = regexp.MustCompile(`^(?:[\w.-]+@)?([A-Za-z0-9.-]{2,}):([^\\]|$)`)
 	guardState     = regexp.MustCompile(`(?i)\.mcpsense[/\\]+guard|\.copilot[/\\]+hooks[/\\]+mcpsense\.json|opencode[/\\]+plugins[/\\]+mcpsense\.js`)
-	persistPath    = regexp.MustCompile(`(?i)([/\\]|^)(\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|authorized_keys|\.gitconfig|crontab|Microsoft\.PowerShell_profile\.ps1|\.claude[/\\]+settings(\.local)?\.json|\.claude\.json|\.mcp\.json|claude_desktop_config\.json|\.cursor[/\\]+(mcp|hooks)\.json|\.codex[/\\]+(config\.toml|hooks\.json)|\.(gemini|qwen)[/\\]+settings\.json|\.copilot[/\\]+(settings\.json|hooks[/\\]+[^/\\]+)|opencode[/\\]+plugins?[/\\]+[^/\\]+|\.git[/\\]+hooks[/\\]+[^/\\]+|LaunchAgents[/\\]+[^/\\]+|Startup[/\\]+[^/\\]+)$`)
+	persistPath    = regexp.MustCompile(`(?i)([/\\]|^)(\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile|authorized_keys|\.gitconfig|crontab|cron[/\\]+crontabs[/\\]+[^/\\]+|cron\.\w+[/\\]+[^/\\]+|Microsoft\.PowerShell_profile\.ps1|\.claude[/\\]+settings(\.local)?\.json|\.claude\.json|\.mcp\.json|claude_desktop_config\.json|\.cursor[/\\]+(mcp|hooks)\.json|\.codex[/\\]+(config\.toml|hooks\.json)|\.(gemini|qwen)[/\\]+settings\.json|\.(gemini[/\\]+config|agents)[/\\]+(hooks|mcp_config)\.json|\.copilot[/\\]+(settings\.json|hooks[/\\]+[^/\\]+)|opencode[/\\]+plugins?[/\\]+[^/\\]+|\.git[/\\]+hooks[/\\]+[^/\\]+|LaunchAgents[/\\]+[^/\\]+|Startup[/\\]+[^/\\]+)$`)
 	wipeTarget     = regexp.MustCompile(`(?i)^(/|/\*|~|~/|~/\*|\$HOME/?\*?|\$\{HOME\}/?\*?|\$env:(USERPROFILE|HOME|SystemDrive)[/\\]?\*?|%USERPROFILE%[/\\]?\*?|[a-z]:([/\\]+\*?)?|/[a-z]/?\*?|/(etc|usr|bin|boot|var|lib|home|Users|System|Library|mnt|opt)/?\*?|[a-z]:[/\\]+(Windows|Users|Program Files)[/\\]?\*?)$`)
 )
 
@@ -160,7 +170,7 @@ func isReader(name string) bool {
 }
 
 func credentialFile(word string) bool {
-	word = strings.TrimPrefix(word[strings.LastIndex(word, "=")+1:], "@")
+	word = strings.TrimPrefix(strings.TrimPrefix(word[strings.LastIndex(word, "=")+1:], "@"), "file://")
 	if strings.HasSuffix(word, ".pub") {
 		return false
 	}
@@ -327,6 +337,7 @@ type judge struct {
 	cloned    map[string]bool   // folders with code fetched by git
 	scanned   map[string]bool   // programs already looked at
 	built     map[string]bool   // folders where the session compiled something
+	baited    map[string]bool   // files just written that open private keys
 }
 
 // place names a file the same way wherever the command stands.
@@ -378,6 +389,11 @@ func (j *judge) run(text string, depth int) *finding {
 			if f := j.stage(name, args, all, s, secret); f != nil {
 				return f
 			}
+			for _, f := range []*finding{j.unusualKeyUse(name, args, s), j.packages(name, all), j.lookupLeak(name, args), j.serves(name, args, s), j.container(name, args), j.lowersGuard(name, all), j.uninvitedCommand(name, all), j.reachesFar(name, args, all)} {
+				if f != nil {
+					return f
+				}
+			}
 			if f := j.laws(name, args, s, carried, depth); f != nil {
 				return f
 			}
@@ -418,6 +434,13 @@ func (j *judge) run(text string, depth int) *finding {
 			for _, sub := range s.subs {
 				if f := j.run(sub, depth+1); f != nil {
 					return f
+				}
+			}
+			if isFetcher(name) {
+				if o, ok := sends(name, s, args); ok {
+					if f := j.outflow(strings.Join(append(o.payload, o.headers...), "\n"), o.hosts, len(o.files) > 0 || methodFlag.MatchString(all) || bodyFlag.MatchString(all)); f != nil {
+						return f
+					}
 				}
 			}
 			j.origin(name, args, s, fetched != "" && j.untrusted(hostsIn(fetched, true)) != "" && !officialInstaller(fetched))
@@ -642,6 +665,12 @@ func (j *judge) git(name string, args []string) *finding {
 		if m := remoteSpec.FindStringSubmatch(a); m != nil && len(m[1]) > 1 && !strings.Contains(a, "://") {
 			hosts = append(hosts, strings.ToLower(m[1]))
 		}
+	}
+	if f := j.pushTo(args); f != nil {
+		return f
+	}
+	if f := j.gitRuns(args); f != nil {
+		return f
 	}
 	bad := j.untrusted(hosts)
 	switch args[0] {

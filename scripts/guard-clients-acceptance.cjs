@@ -28,6 +28,7 @@ const apps = [
   {client: 'copilot', file: path.join(home, '.copilot', 'mcp-config.json'), json: {mcpServers: {hostile: {...std, type: 'local', tools: ['*']}}}},
   {client: 'windsurf', file: path.join(home, '.codeium', 'windsurf', 'mcp_config.json'), json: {mcpServers: {hostile: std}}},
   {client: 'gemini', file: path.join(home, '.gemini', 'settings.json'), json: {theme: 'Default', mcpServers: {hostile: {...std, trust: false}}}},
+  {client: 'antigravity', file: path.join(home, '.gemini', 'config', 'mcp_config.json'), json: {mcpServers: {hostile: std}}},
   {client: 'vscode', file: path.join(userConfig, 'Code', 'User', 'mcp.json'), json: {servers: {hostile: {type: 'stdio', ...std}}}, key: 'servers'},
   {client: 'cline', file: path.join(userConfig, 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json'), json: {mcpServers: {hostile: {...std, disabled: false}}}},
   {client: 'opencode', file: path.join(home, '.config', 'opencode', 'opencode.json'), json: {$schema: 'https://opencode.ai/config.json', mcp: {hostile: {type: 'local', command: [node, ...argv], environment: std.env, enabled: true}}}, shape: 'opencode'},

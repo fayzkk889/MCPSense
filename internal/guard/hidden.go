@@ -220,7 +220,7 @@ func (j *judge) hidden(name string, args []string, s stage, depth int) *finding 
 			strict.held, strict.notes, strict.look, strict.read = nil, nil, nil, nil
 			var f *finding
 			if isShell(name) || name == "source" || name == "." || strings.HasPrefix(p.content, "#!") && regexp.MustCompile(`^#![^\n]*\b(ba|z|da|k)?sh\b`).MatchString(p.content) {
-				inner := &judge{scope: strict, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
+				inner := &judge{scope: strict, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, baited: j.baited, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
 				f = inner.run(p.content, depth+1)
 			} else {
 				f = judgeCode(p.content, strict, false)

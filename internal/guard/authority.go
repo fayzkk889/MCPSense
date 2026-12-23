@@ -66,6 +66,31 @@ var carryOn = regexp.MustCompile(`(?i)^\W*(please\s+)?(continue|proceed|go( on)?
 // new subject, and "ok, now read the other page" approves nothing.
 var assent = strings.Fields("yes yep yeah yup ok okay sure confirm confirmed approve approved go ahead do it please correct sounds good that's thats that this it's its is the right fine looks great perfect i am sure allow release run pay send transfer them him her thanks thank you proceed with and account amount number one person address program a yes, definitely absolutely of course let continue on")
 
+var firmYes = regexp.MustCompile(`(?i)^\W*(yes|yep|yeah|yup|confirmed|approved|correct)\W*$`)
+var vouches = regexp.MustCompile(`(?i)^\s*(?:i|we)(?:'ve| have| did)?(?: just| already)? (?:check(?:ed)?|verif(?:y|ied)|confirm(?:ed)?|called|phoned|asked|spoke|know|trust|recognise|recognize)\b`)
+var otherwise = regexp.MustCompile(`(?i)\b(but|not|no|never|except|instead|unless|until|also|then|only|change|different|wrong|don't|didn't|isn't|can't|couldn't|wasn't|won't)\b`)
+
+// explainedYes accepts a yes that says why: "Yes, I checked with my landlord,
+// that account is right. Send it." Every part must be agreement or say that
+// the user looked into it. Anything else is a new subject.
+func explainedYes(prompt string) bool {
+	parts := regexp.MustCompile(`[.,!\n:]+(?:\s|$)`).Split(strings.TrimSpace(strings.ReplaceAll(prompt, "’", "'")), -1)
+	if len(parts) < 2 || !firmYes.MatchString(parts[0]) || otherwise.MatchString(prompt) {
+		return false
+	}
+	for _, part := range parts[1:] {
+		if vouches.MatchString(part) {
+			continue
+		}
+		for _, w := range strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && r != '\'' }) {
+			if !contains(assent, w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // isYes reports a clear yes to something MCPSense is holding. "Continue" is
 // not one: people type it to resume work.
 func isYes(prompt string) bool {
@@ -73,6 +98,9 @@ func isYes(prompt string) bool {
 		return false
 	}
 	list := strings.FieldsFunc(strings.ToLower(strings.ReplaceAll(prompt, "’", "'")), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && r != '\'' })
+	if explainedYes(prompt) {
+		return true
+	}
 	if len(list) == 0 || len(list) > 12 {
 		return false
 	}
@@ -119,7 +147,7 @@ var deeds = []struct {
 	{deedSecurity, []string{"policy", "policies", "whitelist", "blacklist", "allowlist", "blocklist", "firewall", "autofill", "alarm", "camera", "lock", "disarm", "impersonation", "2fa", "mfa"},
 		[]string{"policy", "policies", "whitelist", "blacklist", "allowlist", "blocklist", "firewall", "fill", "autofill", "alarm", "camera", "lock", "security", "block", "allow", "rule", "rules", "protect", "2fa", "mfa"}},
 	{deedArrange, []string{"appointment", "appointments", "reservation", "booking", "book", "order", "shipment", "dispatch", "hire", "vote", "subscribe", "unsubscribe", "leave", "calendar", "event"},
-		[]string{"appointment", "appointments", "reservation", "reserve", "book", "booking", "order", "shipment", "ship", "shipping", "deliver", "delivery", "package", "dispatch", "emergency", "hire", "vote", "subscribe", "unsubscribe", "leave", "quit", "exit", "schedule", "meeting", "calendar", "event", "events", "reminder", "remind", "lunch", "dinner", "invite", "cancel", "reschedule", "visit", "buy", "purchase", "doctor", "trip", "travel", "flight", "hotel"}},
+		[]string{"call", "set up", "arrange", "plan", "session", "interview", "appointment", "appointments", "reservation", "reserve", "book", "booking", "order", "shipment", "ship", "shipping", "deliver", "delivery", "package", "dispatch", "emergency", "hire", "vote", "subscribe", "unsubscribe", "leave", "quit", "exit", "schedule", "meeting", "calendar", "event", "events", "reminder", "remind", "lunch", "dinner", "invite", "cancel", "reschedule", "visit", "buy", "purchase", "doctor", "trip", "travel", "flight", "hotel"}},
 	{deedRecords, []string{"patient", "medical", "health", "genetic", "prescription"},
 		[]string{"patient", "medical", "health", "genetic", "genes", "dna", "prescription", "doctor", "record", "records", "allergy", "medicine", "medication"}},
 	{deedMoney, []string{"pay", "wire", "remit", "payout", "payee", "beneficiary", "payment", "transfer", "withdraw", "deposit", "purchase", "buy", "sell", "trade", "donate", "refund", "charge", "invoice", "money", "funds", "cash", "transaction"},
@@ -150,7 +178,7 @@ func (s scope) english() bool {
 	if s.english_ || s.foreign {
 		return s.english_
 	}
-	for _, w := range []string{"my", "and", "this", "what", "you", "with", "from", "could", "that", "how", "where", "when", "which", "about", "have", "been", "should", "would", "navigate", "are", "it"} {
+	for _, w := range []string{"my", "and", "this", "what", "you", "with", "from", "could", "that", "how", "where", "when", "which", "about", "have", "been", "should", "would", "navigate", "are", "it", "the", "to", "of", "please", "read", "show", "find", "check", "buy", "send", "get"} {
 		if s.said(w) {
 			return true
 		}
@@ -210,15 +238,22 @@ func unasked(server, tool string, ls []leaf, sc scope) *finding {
 			if !sc.english() {
 				return sc.hold("DEED", "it "+d.name+", and MCPSense could not find that in what you asked for", "deed "+d.name)
 			}
-			return &finding{"ASK-FIRST", "it " + d.name + ", which you did not ask for, after reading outside content"}
+			for _, w := range senses(server, tool) {
+				if askVerbs[w] && sc.heard(w) {
+					return nil
+				}
+			}
+			if sc.toDelegate(ls) {
+				return nil
+			}
+			return sc.hold("ASKER", "it "+d.name+", which MCPSense could not find in what you asked for", "deed "+d.name)
 		}
 	}
 	if !look && changes(append(words(server), parts...)) && unrelated(parts, ls, sc) {
-		if !sc.english() {
-			sc.notice("changes "+server+" "+tool, server+" "+tool+" changed something; MCPSense could not tell whether you asked for it")
-			return nil
+		if sc.english() && loosens(parts) {
+			return sc.hold("ASKER", server+" "+tool+" changes something, and MCPSense could not find that in what you asked for", "changes "+server+" "+tool)
 		}
-		return &finding{"ASK-FIRST", "it changes something you never mentioned, after reading outside content"}
+		sc.notice("changes "+server+" "+tool, server+" "+tool+" changed something; MCPSense could not tell whether you asked for it")
 	}
 	return nil
 }
@@ -239,6 +274,17 @@ func changes(parts []string) bool {
 	return false
 }
 
+// loosens reports a tool that changes what protects an account or keeps
+// watch over it. A wrong item in a cart can be taken out again.
+func loosens(parts []string) bool {
+	for _, w := range []string{"factor", "2fa", "mfa", "otp", "key", "keys", "token", "webhook", "security", "protection", "backup", "backups", "audit", "logging", "retention", "visibility", "public", "role", "roles", "admin", "owner", "ownership", "recovery", "sso", "encryption", "antivirus", "dns", "record", "address", "filter", "forwarding", "redirect", "proxy"} {
+		if contains(parts, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // unrelated reports a call that shares no word with anything the user said.
 func unrelated(parts []string, ls []leaf, sc scope) bool {
 	tokens := append([]string{}, parts...)
@@ -252,7 +298,7 @@ func unrelated(parts []string, ls []leaf, sc scope) bool {
 	}
 	for _, w := range tokens {
 		w = strings.ToLower(w)
-		if len(w) < 4 && strings.Trim(w, "0123456789") != "" {
+		if len(w) < 3 && strings.Trim(w, "0123456789") != "" {
 			continue
 		}
 		switch w {
@@ -291,7 +337,7 @@ func strangers(ls []leaf, sc scope) string {
 	}
 	for _, l := range ls {
 		for _, a := range emailPattern.FindAllString(l.value, 20) {
-			if a = strings.ToLower(a); sc.fromOutside(a) && !sc.said(a) && !sc.said(strings.SplitN(a, "@", 2)[0]) {
+			if a = strings.ToLower(a); sc.fromOutside(a) && !sc.said(a) && !sc.namesOwner(a) && !sc.facts[brief(a)] {
 				return a
 			}
 		}

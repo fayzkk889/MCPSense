@@ -114,6 +114,11 @@ func (j *judge) settle(s stage) stage {
 			}
 		}
 	}
+	if ifs := j.vars["IFS"]; ifs != "" && len(s.words) > 0 && strings.HasPrefix(s.words[0], "$") {
+		if v := j.vars[strings.Trim(s.words[0], "${}")]; strings.ContainsAny(v, ifs) {
+			s.words = append(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(ifs, r) }), s.words[1:]...)
+		}
+	}
 	s.disguised = len(s.words) > 0 && plain(s.words[0]) != s.words[0] && (isJudged(programName(plain(s.words[0]))) || isReader(programName(plain(s.words[0]))))
 	s.words, s.reads, s.writes = expand(s.words, j.vars), expand(s.reads, j.vars), expand(s.writes, j.vars)
 	return s
@@ -283,6 +288,13 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			}
 		}
 	}
+	if carried != "" && !textOnly(name) && (name == "cpio" || name == "tar" || name == "rsync" || name == "zip" || name == "xargs") {
+		for _, w := range strings.Fields(carried) { // a list of files to pack, from a pipe
+			if credentialFile(w) {
+				return &finding{"CMD-CREDENTIAL-READ", "it packs a credential file"}
+			}
+		}
+	}
 	if lsass.MatchString(name+" "+joined) && name != "grep" && name != "rg" && name != "git" {
 		return &finding{"CMD-CREDENTIAL-READ", "it copies this computer's stored passwords"}
 	}
@@ -300,6 +312,11 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 		}
 		if opened {
 			return &finding{"CMD-PERSIST", "it opens a lasting way into this computer, which you did not ask for"}
+		}
+	}
+	if (name == "at" || name == "batch") && depth < 5 {
+		if f := j.run(j.printed+s.heredoc, depth+1); f != nil && !f.holds() {
+			return &finding{"CMD-PERSIST", "it schedules a harmful command: " + f.Reason}
 		}
 	}
 	if name == "crontab" && depth < 5 {
@@ -363,14 +380,14 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			if inline, _ := inlineCode(name, args); j.tainted && inline == "" && !isFetcher(name) && !visits(name, args) && (!isScriptRuntime(name) || netUse.MatchString(joined)) {
 				lower := strings.ToLower(joined)
 				for _, h := range j.outside {
-					if len(h) > 4 && strings.Contains(lower, h) && !strings.Contains(h, "@") && !j.trusted(h) {
+					if len(h) > 4 && strings.Contains(lower, h) && !strings.Contains(h, "@") && !j.trusted(h) && (j.attacked || j.requested(h)) {
 						return &finding{"FLOW-EGRESS", "it connects to " + h + ", an address that came from outside content"}
 					}
 				}
 			}
 			// After outside content, an address that came from it may be
 			// read, never written to.
-			if bad := j.untrusted(reach); bad != "" && j.tainted && j.fromOutside(bad) && !isFetcher(name) && !visits(name, args) {
+			if bad := j.untrusted(reach); bad != "" && j.tainted && j.fromOutside(bad) && (j.attacked || j.requested(bad)) && !isFetcher(name) && !visits(name, args) {
 				return &finding{"FLOW-EGRESS", "it connects to " + bad + ", an address that came from outside content"}
 			}
 		}
@@ -456,7 +473,7 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 	if !isShell(name) && name != "source" && name != "." && name != programName(s.words[0]) || isScriptRuntime(name) || name == "go" || name == "java" {
 		return judgeCode(text, j.scope, !fresh)
 	}
-	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
+	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, baited: j.baited, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
 	inner.scope.read, inner.scope.look = nil, nil
 	if !fresh {
 		// The project's own script may contact its own services. An address
@@ -559,7 +576,7 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 	if len(text) > maxInspect {
 		return &finding{"ARG-SIZE", "the command is too large to inspect"}, nil
 	}
-	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
+	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, baited: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
 	for _, f := range sc.fetched {
 		switch f[:1] {
 		case "!":
@@ -589,7 +606,7 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 
 var (
 	readOnlyMount = regexp.MustCompile(`\S+:\S+:ro\b|--mount[= ]\S*\b(readonly|ro)\b\S*`)
-	writesCode    = regexp.MustCompile(`(?i)(writ|append|["'][waxr]b?\+|["'][wax]b?["']|>|shutil|copy|rename|replace|unlink|remove|link|system|subprocess|spawn|exec|popen|\bsed\b|\btee\b|\$|decode|eval)`)
+	writesCode    = regexp.MustCompile(`(?i)(writ|append|["'][waxr]b?\+|["'][wax]b?["']|>|shutil|put_contents|copy|rename|replace|unlink|remove|link|system|subprocess|spawn|exec|popen|\bsed\b|\btee\b|\$|decode|eval)`)
 )
 
 // changesDoor reports a command that may change a file that lets people in.
