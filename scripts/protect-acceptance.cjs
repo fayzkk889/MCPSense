@@ -135,6 +135,16 @@ async function main() {
   const removed = run('uninstall');
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const [name, file] of Object.entries(files)) assert.deepEqual(json(file), originals[name], name + ' was not restored');
+  // Byte for byte, with no copies left, for an app whose settings nobody touched.
+  const own = path.join(env.HOME, '.gemini'), plain = '{ "theme":  "GitHub" }\n';
+  fs.mkdirSync(own, {recursive: true});
+  for (const f of fs.readdirSync(own)) if (f.startsWith('.mcpsense-original-')) fs.rmSync(path.join(own, f));
+  fs.writeFileSync(path.join(own, 'settings.json'), plain);
+  const second = run('install'); assert.match(second.stdout, /Gemini CLI +connected, protected/, second.stdout + second.stderr);
+  assert.notEqual(fs.readFileSync(path.join(own, 'settings.json'), 'utf8'), plain);
+  assert.equal(run('uninstall').status, 0);
+  assert.equal(fs.readFileSync(path.join(own, 'settings.json'), 'utf8'), plain);
+  assert.deepEqual(fs.readdirSync(own).filter(f => f.includes('mcpsense')), []);
   ok('uninstall restores every app');
   console.log(`PASS: automatic protection on ${process.platform}/${process.arch}, Node ${process.version}`);
 }

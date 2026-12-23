@@ -16,6 +16,7 @@ The same command installs and updates, on Windows, macOS and Linux, without admi
 - It mentions or holds unknown codes that go to places you never named, and keys handed over in pieces
 - Your own local apps (`localhost`) and file names are no longer mistaken for suspicious websites
 - "Yes, I checked, that account is right" now counts as a yes
+- **Uninstalling leaves nothing behind.** `mcpsense uninstall` puts each settings file back exactly as it was, and removes its backup copies, if you changed nothing since. `npx mcpsense@latest uninstall` also cleans up when the package itself is already gone
 - **OpenCode 2 is protected.** Before this version, `mcpsense install` reported OpenCode 2 as protected although it was not. If you use OpenCode 2, update and restart it
 - **Antigravity is supported**: commands, web searches, files and MCP tools
 - **An attack can no longer hide behind a huge result.** In Codex and Gemini CLI, text after the first 4 MB used to reach the assistant unchecked. Now the unchecked end of a web page or tool result is left out in every app

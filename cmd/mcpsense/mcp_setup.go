@@ -584,13 +584,13 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 		if currentErr != nil || !bytes.Equal(original, current) {
 			return "", false, fmt.Errorf("client settings changed during setup; retry with the current file")
 		}
-		saved, saveErr := os.CreateTemp(nodebridge.Dir(path), ".mcpsense-original-*")
+		copied, saveErr := os.CreateTemp(nodebridge.Dir(path), saved(path))
 		if saveErr != nil {
 			return "", false, saveErr
 		}
-		backup = saved.Name()
-		_, writeErr := saved.Write(original)
-		closeErr := saved.Close()
+		backup = copied.Name()
+		_, writeErr := copied.Write(original)
+		closeErr := copied.Close()
 		if writeErr != nil || closeErr != nil {
 			return backup, false, fmt.Errorf("could not complete configuration backup")
 		}

@@ -47,6 +47,7 @@ type guardRequest struct {
 	install, remove, projects, quiet bool
 	client, mode, root               string
 	only, configs                    []string
+	changed                          func(path string)
 }
 
 // removeEntry asks editServerConfig to delete a server.
@@ -110,7 +111,16 @@ func guardServers(out io.Writer, r guardRequest) error {
 			}
 			return unwrapLaunch(server, l)
 		}
+		if r.remove {
+			if data, readErr := utils.ReadBounded(t.Path, maxMCPConfig); readErr == nil && !mentionsUs(data) {
+				continue
+			}
+		}
 		backup, notes, err := editServerConfig(t, rewrite)
+		if r.changed != nil && err == nil && backup != "" {
+			r.changed(t.Path)
+			backup = ""
+		}
 		if r.quiet {
 			quiet := []string{}
 			for _, n := range notes {
@@ -603,13 +613,13 @@ func replaceConfig(path string, original, data []byte) (string, error) {
 	if err != nil || !bytes.Equal(original, current) {
 		return "", fmt.Errorf("client settings changed during setup; retry with the current file")
 	}
-	saved, err := os.CreateTemp(dir, ".mcpsense-original-*")
+	copied, err := os.CreateTemp(dir, saved(path))
 	if err != nil {
 		return "", err
 	}
-	backup := saved.Name()
-	_, writeErr := io.Copy(saved, bytes.NewReader(original))
-	if closeErr := saved.Close(); writeErr != nil || closeErr != nil {
+	backup := copied.Name()
+	_, writeErr := io.Copy(copied, bytes.NewReader(original))
+	if closeErr := copied.Close(); writeErr != nil || closeErr != nil {
 		return backup, fmt.Errorf("could not complete configuration backup")
 	}
 	if err = os.Rename(tempName, path); err != nil {

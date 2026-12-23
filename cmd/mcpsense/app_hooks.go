@@ -359,6 +359,9 @@ func editHooks(path, section string, groups, extra map[string]interface{}, ours 
 	if !exists && !add {
 		return path, "", false, nil
 	}
+	if !add && !mentionsUs(original) {
+		return path, "", false, nil
+	}
 	document := map[string]interface{}{}
 	if exists && len(bytes.TrimSpace(original)) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(original))
