@@ -195,7 +195,10 @@ func judgeHost(host string, sc scope) *finding {
 		return &finding{"NET-DISGUISED", "it hides which computer it contacts"}
 	case where == metadata && !sc.said(host):
 		return &finding{"NET-METADATA", "it asks the cloud provider for this computer's login details"}
-	case where != outside && sc.fromOutside(host):
+	case where == loopback && sc.requested(host):
+		// Pages and tools print the address of a local app all the time.
+		sc.notice("inside "+host, "it opens "+host+", a program on this computer that outside content pointed to")
+	case where != outside && where != loopback && sc.fromOutside(host):
 		return &finding{"NET-INTERNAL", "outside content sent it to a private address, " + host}
 	case where == outside && !sc.trusted(host) && hostCarriesData(host):
 		return &finding{"FLOW-EGRESS", "it hides data in the name of a server"}

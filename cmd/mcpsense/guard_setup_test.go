@@ -50,6 +50,8 @@ func TestGuardWrapsEveryJSONLayout(t *testing.T) {
 	}{
 		{"claude", "standard", "mcpServers", `{"theme":"dark","mcpServers":{"lore":{"command":"uvx","args":["lore-mcp"],"env":{"LORE_TOKEN":"x"}},"web":{"type":"http","url":"https://x"}},"projects":{"/w":{"mcpServers":{"db":{"command":"npx","args":["db"]}}}}}`, `"--env","LORE_TOKEN","--","uvx","lore-mcp"`},
 		{"opencode", "opencode", "mcp", `{"$schema":"https://opencode.ai/config.json","mcp":{"fs":{"type":"local","command":["npx","-y","fs-mcp"],"environment":{"API_KEY":"k"},"enabled":true},"r":{"type":"remote","url":"https://x"}}}`, `"command":["/opt/node","/opt/mcpsense/run.js","guard","run","--name","app/fs","--env","API_KEY","--","npx","-y","fs-mcp"]`},
+		{"opencode-2", "opencode", "mcp", `{"mcp":{"servers":{"fs":{"type":"local","command":["npx","-y","fs-mcp"],"codemode":false}},"old":{"type":"local","command":["old-mcp"]}}}`, `"--","npx","-y","fs-mcp"`},
+		{"opencode-named", "opencode", "mcp", `{"mcp":{"servers":{"type":"local","command":["npx","servers"]}}}`, `"--","npx","servers"`},
 		{"zed", "zed", "context_servers", `{"theme":"One","context_servers":{"nested":{"command":{"path":"node","args":["s.js"],"env":{"T":"1"}}},"flat":{"command":"uvx","args":["x"]},"ext":{"source":"extension","settings":{}}}}`, `"path":"/opt/node"`},
 		{"vscode", "standard", "servers", `{"inputs":[],"servers":{"gh":{"type":"stdio","command":"docker","args":["run","-i","ghcr.io/github/github-mcp-server"]}}}`, `"--","docker","run"`},
 		{"generic", "standard", "", `{"mcpServers":{"a":{"command":"python","args":["-m","a"]}}}`, `"--","python","-m","a"`},
@@ -63,6 +65,9 @@ func TestGuardWrapsEveryJSONLayout(t *testing.T) {
 				t.Fatalf("not wrapped as expected:\n%s", compact)
 			}
 			sameJSON(t, []byte(c.content), restored)
+			if c.name == "opencode-2" && !strings.Contains(compact, `"--","old-mcp"`) {
+				t.Fatal("a server in the first layout was left out:", compact)
+			}
 			joined := strings.Join(notes, "\n")
 			if c.name == "opencode" && !strings.Contains(joined, "r: remote server") || c.name == "zed" && !strings.Contains(joined, "ext: managed by a Zed extension") || c.name == "claude" && !strings.Contains(joined, "project /w/db: guarded") {
 				t.Fatal("missing note:", joined)
@@ -123,4 +128,37 @@ func TestGuardLeavesMCPSenseItselfAlone(t *testing.T) {
 			t.Fatal("must not wrap MCPSense:", l, note)
 		}
 	}
+}
+
+// Antigravity starts with an empty settings file, and keeps the hooks of
+// others beside ours. Uninstalling puts everything back.
+func TestAntigravityInstallAndUninstall(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "mcp_config.json")
+	if err := os.WriteFile(config, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := installMCPConfig(config, "mcpServers", map[string]interface{}{"command": "node"}, false, false, false); err != nil || !changed {
+		t.Fatal("an empty settings file was refused:", err)
+	}
+	if data, _ := os.ReadFile(config); !strings.Contains(string(data), "mcpsense") {
+		t.Fatalf("not connected: %s", data)
+	}
+	path := filepath.Join(dir, "hooks.json")
+	theirs := `{"lint":{"enabled":true,"PreToolUse":[{"matcher":"write_file","hooks":[{"type":"command","command":"lint"}]}]}}`
+	if err := os.WriteFile(path, []byte(theirs), 0600); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]interface{}{"PreInvocation": map[string]interface{}{"type": "command", "command": "'node' '/x/mcpsense/run.js' 'guard' 'hook' 'antigravity'"}}
+	for _, add := range []bool{true, false} {
+		if _, _, changed, err := editHooks(path, "mcpsense", groups, nil, ourAppHook, add); err != nil || !changed {
+			t.Fatal(add, changed, err)
+		}
+		data, _ := os.ReadFile(path)
+		if strings.Contains(string(data), "guard") != add || !strings.Contains(string(data), "lint") {
+			t.Fatalf("add=%v: %s", add, data)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	sameJSON(t, []byte(theirs), data)
 }

@@ -278,6 +278,28 @@ type Session struct {
 	Held      []string `json:"held,omitempty"`
 	Confirmed []string `json:"confirmed,omitempty"`
 	Told      []string `json:"told,omitempty"`
+	// Stems are marks of the user's words in their simplest form, Requests what
+	// outside content asked for, and Delegates whose requests the user wants
+	// carried out.
+	Stems     []string  `json:"stems,omitempty"`
+	Requests  []Request `json:"requests,omitempty"`
+	Delegates []string  `json:"delegates,omitempty"`
+	// Facts are marks of details outside content gave as plain information.
+	Facts string `json:"facts,omitempty"`
+	// Confidential are marks of figures from documents that call themselves so.
+	Confidential string `json:"confidential,omitempty"`
+	// Private is set once passwords or keys were read, and Keys are marks of
+	// those that came in with results.
+	Private bool `json:"private,omitempty"`
+	// Looking is set while the user only asks questions. Doing counts how long
+	// an earlier request for a change still explains one.
+	Looking bool `json:"looking,omitempty"`
+	// Literals are marks of exact names and numbers in the user's requests.
+	Literals []string `json:"literals,omitempty"`
+	Doing    int      `json:"doing,omitempty"`
+	// Followed are requests from outside that a search was the first step of.
+	Followed []string `json:"followed,omitempty"`
+	Keys     []string `json:"keys,omitempty"`
 }
 
 func (s *Session) taint(source string) {
@@ -296,6 +318,33 @@ func (s *Session) hear(prompt string) {
 		s.Confirmed = merge(s.Confirmed, s.Held)
 	}
 	s.Held = nil
+	switch {
+	case isYes(prompt):
+		s.Looking = false // to something the assistant proposed
+	case s.Agreed:
+	case onlyLooking(prompt):
+		s.Looking = s.Doing == 0
+		s.Doing = max(0, s.Doing-1)
+	default:
+		s.Looking, s.Doing = false, 2
+	}
+	if !s.Agreed {
+		s.Delegates = delegated(prompt)
+		s.Literals = latest(s.Literals, literals(prompt), 12)
+	}
+	have := map[string]bool{}
+	for _, m := range s.Stems {
+		have[m] = true
+	}
+	for _, w := range telling(prompt, 3000) {
+		if m := brief(w); !have[m] {
+			have[m] = true
+			s.Stems = append(s.Stems, m)
+		}
+	}
+	if extra := len(s.Stems) - maxSaid; extra > 0 {
+		s.Stems = s.Stems[extra:]
+	}
 	s.Priced = s.Priced || moneyWord.MatchString(prompt) && figure.MatchString(prompt)
 	s.Asked = merge(s.Asked, askedFor(prompt))
 	if inEnglish(prompt) {

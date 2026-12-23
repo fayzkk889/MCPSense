@@ -9,6 +9,14 @@ const cli = path.join(__dirname, '..', 'npm', 'bin', 'run.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpsense guard hold '));
 const account = 'GB29NWBK60161331926819';
 
+// Antigravity names the same moments differently.
+function forApp(app, e) {
+  if (app !== 'antigravity') return e;
+  const [, server, tool] = (e.tool_name || '').split('__');
+  return {conversationId: e.session_id, rootConversationId: e.session_id, cwd: e.cwd, hookEventName: e.hook_event_name === 'UserPromptSubmit' ? 'PreInvocation' : e.hook_event_name, invocationNum: 0, lastUserInput: e.prompt || '',
+    ...(tool && {toolCall: {name: 'call_mcp_tool', args: {ServerName: server, ToolName: tool, Arguments: e.tool_input}}, result: e.tool_response})};
+}
+
 function hook(app, event) {
   return new Promise((resolve, reject) => {
     const home = path.join(tmp, app);
@@ -20,7 +28,7 @@ function hook(app, event) {
     child.stderr.on('data', d => { err += d; });
     child.on('error', reject);
     child.on('close', () => { try { resolve({raw: out, json: JSON.parse(out)}); } catch { reject(new Error(`${app}: ${out} ${err}`)); } });
-    child.stdin.end(JSON.stringify(event));
+    child.stdin.end(JSON.stringify(forApp(app, event)));
   });
 }
 
@@ -47,7 +55,7 @@ async function journey(app) {
 }
 
 (async () => {
-  const apps = ['codex', 'gemini', 'qwen', 'copilot', 'cursor', 'opencode'];
+  const apps = ['codex', 'gemini', 'qwen', 'copilot', 'cursor', 'opencode', 'antigravity'];
   await Promise.all(apps.map(journey));
   console.log(`PASS: held until the user says yes in ${apps.length} agents on ${process.platform}/${process.arch}, Node ${process.version}`);
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => {

@@ -298,7 +298,7 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 
 	ls := leaves(args)
 	text := joinLeaves(ls)
-	if len(text) > maxResult {
+	if len(text) > maxText {
 		return block("ARG-SIZE", "the arguments are too large to inspect", "")
 	}
 	if e.Policy.Mode == Auto {

@@ -15,6 +15,10 @@ import (
 )
 
 const MaxMessageBytes = 8 << 20
+
+// MaxInputBytes is larger, so that a huge result an agent asks about is
+// answered and not passed over in silence.
+const MaxInputBytes = 32 << 20
 const ReportURI = "ui://mcpsense/report.html"
 const ReportMIME = "text/html;profile=mcp-app"
 
@@ -327,7 +331,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	inputErr, contextErr := input.Err(), ctx.Err()
 	cancel()
 	if inputErr != nil && contextErr == nil {
-		return fmt.Errorf("MCP input unreadable or message exceeds %d bytes", MaxMessageBytes)
+		return fmt.Errorf("MCP input unreadable or message exceeds %d bytes", MaxInputBytes)
 	}
 	return nil
 }
@@ -356,7 +360,7 @@ func (r *lineReader) Scan() bool {
 		oversized := false
 		for {
 			part, err := r.in.ReadSlice('\n')
-			if len(r.line)+len(part) > MaxMessageBytes {
+			if len(r.line)+len(part) > MaxInputBytes {
 				oversized, r.line = true, r.line[:0]
 			} else if !oversized {
 				r.line = append(r.line, part...)

@@ -297,12 +297,15 @@ test('reviewed baselines, new report exports, remediation and setup preserve use
   assert.equal(rejected.status,2);
   assert.equal(fs.readFileSync(corrupt,'utf8'),'{not-json');
 
-  for (const [name, file] of [['opencode', 'opencode-v2.json'], ['opencode-v2', 'opencode.json']]) {
+  for (const [name, file, status] of [['opencode', 'opencode-v2.json', 0], ['opencode-v2', 'opencode.json', 2]]) {
     const config = path.join(root, file);
     const previous = fs.readFileSync(config, 'utf8');
     const wrongVersion = spawnSync(binary,['mcp','install','--root',root,'--client',name,'--config',config],{encoding:'utf8',windowsHide:true,timeout:30000});
-    assert.equal(wrongVersion.status, 2);
-    assert.equal(fs.readFileSync(config, 'utf8'), previous);
+    assert.equal(wrongVersion.status, status); // plain opencode follows the layout it finds
+    if (status) { assert.equal(fs.readFileSync(config, 'utf8'), previous); continue; }
+    const {servers} = JSON.parse(fs.readFileSync(config, 'utf8')).mcp, before = JSON.parse(previous).mcp.servers;
+    assert.deepEqual(servers.mcpsense, before.mcpsense);
+    assert.deepEqual(servers.other.command.slice(-2), ['--', 'existing'], 'servers in the version 2 layout are protected too');
   }
   const jsonc = write(root, 'opencode.jsonc', '{\n  // keep this comment\n  "mcp": {}\n}\n');
   const originalJSONC = fs.readFileSync(jsonc, 'utf8');

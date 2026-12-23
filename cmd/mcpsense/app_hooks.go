@@ -41,11 +41,12 @@ func guardHookCmd() *cobra.Command {
 
 // hookSettings is where one agent keeps its hooks and how they look there.
 type hookSettings struct {
-	App    string
-	Path   string
-	Groups map[string]interface{} // event -> our entry
-	Extra  map[string]interface{} // top-level fields a new file needs
-	Plugin string                 // OpenCode loads a file of code instead
+	App     string
+	Path    string
+	Section string                 // the top-level key that holds them, "hooks" if empty
+	Groups  map[string]interface{} // event -> our entry
+	Extra   map[string]interface{} // top-level fields a new file needs
+	Plugin  string                 // OpenCode loads a file of code instead
 }
 
 // hookCommand runs MCPSense from an agent's settings. It does nothing, instead
@@ -74,6 +75,22 @@ func hookCommand(shell, app string) (string, error) {
 		return "if (Test-Path -LiteralPath '" + strings.ReplaceAll(target, "'", "''") + "') { & " + line + " }", nil
 	}
 	return "if [ -f '" + strings.ReplaceAll(target, "'", `'\''`) + "' ]; then " + line + "; fi", nil
+}
+
+// cmdLine is hookCommand for apps that run their hooks in the Windows cmd.
+func cmdLine(app string) (string, error) {
+	command, args, _, err := mcpLaunchInfo()
+	if err != nil {
+		return "", err
+	}
+	target, line := command, ""
+	if len(args) > 0 {
+		target = args[0]
+	}
+	for _, w := range append([]string{command}, args...) {
+		line += `"` + w + `" `
+	}
+	return `if exist "` + target + `" ` + line + "guard hook " + app, nil
 }
 
 func opencodeHome() string {
@@ -130,6 +147,17 @@ func appHooks(app string) (hookSettings, error) {
 	case "qwen":
 		s.Path = filepath.Join(home, ".qwen", "settings.json")
 		s.Groups, err = three("direct", 30, "UserPromptSubmit", "PreToolUse", "PostToolUse", "^(run_shell_command|monitor|web_fetch|web_search|read_file|read_many_files|grep_search|write_file|edit|mcp__.*)$")
+	case "antigravity":
+		s.Path = filepath.Join(home, ".gemini", "config", "hooks.json")
+		s.Section = "mcpsense" // Antigravity keeps named sets of hooks
+		var line string
+		if line, err = hookCommand("sh", app); nodebridge.Windows() && err == nil {
+			line, err = cmdLine(app)
+		}
+		handler := map[string]interface{}{"type": "command", "command": line, "timeout": json.Number("30")}
+		const outside = "^(run_command|manage_task|search_web|read_.*|view_.*|write_.*|edit_file|.*replace_file_content|grep_search|call_mcp_tool|mcp_.*)$"
+		tools := map[string]interface{}{"matcher": outside, "hooks": []interface{}{handler}}
+		s.Groups = map[string]interface{}{"PreInvocation": handler, "PreToolUse": tools, "PostToolUse": tools}
 	case "copilot":
 		s.Path = filepath.Join(envOr("COPILOT_HOME", filepath.Join(home, ".copilot")), "hooks", "mcpsense.json")
 		s.Extra = map[string]interface{}{"version": json.Number("1")}
@@ -207,6 +235,7 @@ function ask(event) {
   })
 }
 
+// OpenCode 1 calls this function.
 export const MCPSense = async ({ directory }) => ({
   "chat.message": async (input, output) => {
     const prompt = (output.parts || []).map((part) => (part.type === "text" ? part.text : "")).join("\n")
@@ -229,9 +258,37 @@ export const MCPSense = async ({ directory }) => ({
     if (output.metadata && typeof output.metadata.output === "string") output.metadata.output = safe
   },
 })
+
+// OpenCode 2 reads id and setup. Later releases of OpenCode 1 read server.
+export default {
+  id: "mcpsense",
+  server: MCPSense,
+  async setup(ctx) {
+    const directory = ctx.location && ctx.location.directory
+    await ctx.session.hook("prompt", async (event) => {
+      await ask({ event: "UserPromptSubmit", sessionId: event.sessionID, cwd: directory, prompt: (event.prompt && event.prompt.text) || "" })
+    })
+    await ctx.tool.hook("execute.before", async (event) => {
+      const answer = await ask({ event: "PreToolUse", sessionId: event.sessionID, cwd: directory, toolName: event.tool, toolArgs: event.input })
+      if (answer.deny) throw new Error(answer.deny)
+    })
+    await ctx.tool.hook("execute.after", async (event) => {
+      if (event.status !== "completed" || !event.result) return
+      const { content, output } = event.result
+      const parts = Array.isArray(content) ? content : null
+      const shown = parts ? parts.map((part) => part.text || "").join("\n") : content
+      const text = typeof shown === "string" && shown ? shown : typeof output === "string" ? output : output === undefined ? "" : JSON.stringify(output)
+      if (!text) return
+      const answer = await ask({ event: "PostToolUse", sessionId: event.sessionID, cwd: directory, toolName: event.tool, toolArgs: event.input, toolResult: text })
+      if (answer.output === undefined && !answer.note) return
+      const safe = [answer.note, answer.output ?? text].filter(Boolean).join("\n\n")
+      event.result = { ...event.result, content: parts ? [...parts.filter((part) => part.type !== "text"), { type: "text", text: safe }] : safe }
+    })
+  },
+}
 `
 
-var ourCommand = regexp.MustCompile(`guard["']? ["']?hook["']? ["']?(?:codex|gemini|qwen|copilot|cursor)\b`)
+var ourCommand = regexp.MustCompile(`guard["']? ["']?hook["']? ["']?(?:codex|gemini|qwen|copilot|cursor|antigravity)\b`)
 
 // ourAppHook recognizes an entry MCPSense wrote, in any of the layouts.
 func ourAppHook(entry interface{}) bool {
@@ -246,6 +303,13 @@ func ourAppHook(entry interface{}) bool {
 	}
 	handlers, _ := m["hooks"].([]interface{})
 	return len(handlers) == 1 && ourAppHook(handlers[0])
+}
+
+func (s hookSettings) section() string {
+	if s.Section != "" {
+		return s.Section
+	}
+	return "hooks"
 }
 
 // setAppHooks adds or removes MCPSense's hooks for one agent.
@@ -270,10 +334,10 @@ func setAppHooks(app string, add bool) (path, backup string, changed bool, err e
 		}
 		return s.Path, "", err == nil, err
 	}
-	path, backup, changed, err = editHooks(s.Path, s.Groups, s.Extra, ourAppHook, add)
-	if app == "copilot" && !add && err == nil && changed {
-		// This file is ours alone; leave nothing behind once it is empty.
-		if data, readErr := os.ReadFile(path); readErr == nil && !bytes.Contains(data, []byte(`"hooks"`)) {
+	path, backup, changed, err = editHooks(s.Path, s.section(), s.Groups, s.Extra, ourAppHook, add)
+	if (app == "copilot" || app == "antigravity") && !add && err == nil && changed {
+		// Leave nothing behind in a file that held only our entries.
+		if data, readErr := os.ReadFile(path); readErr == nil && (app == "copilot" && !bytes.Contains(data, []byte(`"hooks"`)) || strings.TrimSpace(string(data)) == "{}") {
 			_ = os.Remove(path)
 			if backup != "" {
 				_ = os.Remove(backup)
@@ -286,7 +350,7 @@ func setAppHooks(app string, add bool) (path, backup string, changed bool, err e
 
 // editHooks changes only MCPSense's entries in a JSON settings file and keeps
 // every other setting and hook. The original is saved beside it.
-func editHooks(path string, groups, extra map[string]interface{}, ours func(interface{}) bool, add bool) (_, backup string, changed bool, err error) {
+func editHooks(path, section string, groups, extra map[string]interface{}, ours func(interface{}) bool, add bool) (_, backup string, changed bool, err error) {
 	original, readErr := utils.ReadBounded(path, maxMCPConfig)
 	exists := readErr == nil
 	if _, statErr := os.Lstat(path); !exists && !os.IsNotExist(statErr) {
@@ -304,7 +368,7 @@ func editHooks(path string, groups, extra map[string]interface{}, ours func(inte
 		}
 	}
 	hooks := map[string]interface{}{}
-	if value, ok := document["hooks"]; ok {
+	if value, ok := document[section]; ok {
 		var valid bool
 		if hooks, valid = value.(map[string]interface{}); !valid {
 			return path, "", false, fmt.Errorf("existing hooks are not an object; they were preserved")
@@ -339,9 +403,9 @@ func editHooks(path string, groups, extra map[string]interface{}, ours func(inte
 		return path, "", false, nil
 	}
 	if len(hooks) == 0 {
-		delete(document, "hooks")
+		delete(document, section)
 	} else {
-		document["hooks"] = hooks
+		document[section] = hooks
 	}
 	for key, value := range extra {
 		if _, ok := document[key]; !ok && add {
@@ -378,16 +442,18 @@ func hooked(app string) bool {
 	if s.Plugin != "" {
 		return string(data) == s.Plugin
 	}
-	var document struct {
-		Hooks map[string]interface{} `json:"hooks"`
-	}
+	var document map[string]interface{}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if decoder.Decode(&document) != nil {
 		return false
 	}
+	hooks, _ := document[s.section()].(map[string]interface{})
+	if on, ok := hooks["enabled"].(bool); ok && !on {
+		return false
+	}
 	for event, group := range s.Groups {
-		current, _ := document.Hooks[event].([]interface{})
+		current, _ := hooks[event].([]interface{})
 		found := false
 		for _, g := range current {
 			found = found || reflect.DeepEqual(g, group)
@@ -406,6 +472,10 @@ func appPresent(app string) bool {
 		return false
 	}
 	folder := nodebridge.Dir(s.Path)
+	if app == "gemini" { // Antigravity keeps its settings in the same folder
+		_, err := os.Stat(s.Path)
+		return err == nil || isDirectory(folder) && !isDirectory(filepath.Join(folder, "config")) && !isDirectory(filepath.Join(folder, "antigravity-cli"))
+	}
 	if app == "copilot" || app == "opencode" {
 		folder = nodebridge.Dir(folder)
 	}

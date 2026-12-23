@@ -122,6 +122,8 @@ jobs:
         run: node scripts/guard-clients-acceptance.cjs
       - name: Uncertain actions wait for the user in every agent
         run: node scripts/guard-hold-acceptance.cjs
+      - name: Protected means protected
+        run: node scripts/guard-honesty-acceptance.cjs
       - name: New user protects real public MCP servers
         run: node scripts/real-servers-acceptance.cjs
       - name: Normal global installation resolves an older Go command
@@ -163,7 +165,7 @@ jobs:
       - run: node scripts/build-npm-runtime.cjs
       - name: Install the agents
         run: |
-          npm install --prefix bin/agents --no-audit --no-fund --no-package-lock @openai/codex@0.179.0 @google/gemini-cli@0.74.1 @qwen-code/qwen-code@0.31.0 @github/copilot@1.0.129 opencode-ai@1.19.6
+          npm install --prefix bin/agents --no-audit --no-fund --no-package-lock @openai/codex@0.179.0 @google/gemini-cli@0.74.1 @qwen-code/qwen-code@0.31.0 @github/copilot@1.0.129 opencode-ai@1.19.6 @opencode/cli@2.6.7
           npm install --prefix bin/agents/opencode-files --no-audit --no-fund @opencode-ai/plugin@1.19.6
       - name: MCPSense protects every real agent
         run: node scripts/agents-acceptance.cjs bin/agents

@@ -182,7 +182,7 @@ func TestMalformedAndOversizedMessages(t *testing.T) {
 	if strings.Count(out.String(), `"error"`) != 2 {
 		t.Fatal(out.String())
 	}
-	if err := server.Serve(context.Background(), strings.NewReader(strings.Repeat("x", MaxMessageBytes+1)), io.Discard); err == nil {
+	if err := server.Serve(context.Background(), strings.NewReader(strings.Repeat("x", MaxInputBytes+1)), io.Discard); err == nil {
 		t.Fatal("oversized message accepted")
 	}
 }

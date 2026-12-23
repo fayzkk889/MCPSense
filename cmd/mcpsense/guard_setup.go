@@ -365,6 +365,8 @@ func editServerConfig(t guardTarget, rewrite launchRewrite) (backup string, note
 		if toml.Unmarshal(original, &document) != nil || document == nil {
 			return "", nil, fmt.Errorf("existing client configuration is invalid; it was preserved")
 		}
+	} else if len(bytes.TrimSpace(original)) == 0 {
+		return "", []string{"no stdio servers to change"}, nil
 	} else {
 		decoder := json.NewDecoder(bytes.NewReader(original))
 		decoder.UseNumber()
@@ -421,7 +423,14 @@ func editServerConfig(t guardTarget, rewrite launchRewrite) (backup string, note
 		}
 	}
 	if servers, ok := document[key].(map[string]interface{}); ok && key != "" {
-		apply("", servers)
+		if nested := openCodeServers(servers); shape == "opencode" && nested != nil {
+			apply("", nested)
+			delete(servers, "servers")
+			apply("", servers)
+			servers["servers"] = nested
+		} else {
+			apply("", servers)
+		}
 	}
 	if t.Projects {
 		if all, ok := document["projects"].(map[string]interface{}); ok {
