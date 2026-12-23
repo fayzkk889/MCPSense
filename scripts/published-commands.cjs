@@ -87,9 +87,9 @@ async function main() {
   async function check(line, {files, copied}) {
     const fail = why => bad.push(`${line}\n    shown in: ${[...files].slice(0, 4).join(', ')}\n    ${why.trim().split('\n').slice(0, 4).join('\n    ')}`);
     if (copied && placeholder.test(line)) return fail('a Copy button must give a command that works as it is');
+    if (line.startsWith('mcpsense.cmd') && !windows) line = line.replace('mcpsense.cmd', 'mcpsense');
     const ours = /^(?:npx mcpsense(?:@latest)?|mcpsense(?:\.cmd)?)(?=\s|$)/.exec(line);
     if (!ours) return Object.values(lines).some(ok => ok(line)) ? tally.checked++ : fail('this check does not know the command; add it');
-    if (line.startsWith('mcpsense.cmd') && !windows) line = line.replace('mcpsense.cmd', 'mcpsense');
     let args = line.slice(ours[0].length).trim();
     const u = user();
     // The guide creates mcp.json first, and the baseline before it is required.
