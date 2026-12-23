@@ -267,7 +267,7 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	}
 	// I1: only approved, unchanged definitions are callable.
 	pins, _, err := e.Store.LoadPins(e.Server)
-	if err != nil {
+	if err != nil && (e.Policy.Mode != Auto || !state.visible) {
 		return block("STATE", "guard state is unreadable", "")
 	}
 	if pins.CommandDigest != "" && pins.CommandDigest != e.CommandDigest && e.Policy.Mode != Auto {
@@ -278,6 +278,11 @@ func (e *Engine) CheckCall(name string, args json.RawMessage) Decision {
 	// leaves out of its list. Assistants only see listed tools, so automatic
 	// mode judges such a call by what it does.
 	unlisted := e.Policy.Mode == Auto && !pinned && !seenNow
+	if e.Policy.Mode == Auto && !pinned && state.visible {
+		// Checked and shown moments ago. That the record could not be saved, on
+		// a full disk for example, says nothing about the tool.
+		pin, pinned = ToolPin{Digest: state.digest, Effects: state.effects.Names()}, true
+	}
 	switch {
 	case unlisted:
 	case seenNow && !state.visible && e.Policy.Mode == Auto:

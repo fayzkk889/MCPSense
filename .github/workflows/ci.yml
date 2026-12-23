@@ -112,6 +112,8 @@ jobs:
       - run: node scripts/release-verify.mjs --npm
       - name: Install actual tarball offline without Go or archive tools
         run: node scripts/npm-wasm-smoke.cjs
+      - name: Every command on the website and in the docs works
+        run: node scripts/published-commands.cjs
       - name: New user installs and connects every supported app
         run: node scripts/onboarding-acceptance.cjs
       - name: One install command protects every app without false blocks

@@ -2,7 +2,7 @@ export const product = {
   name: 'MCPSense',
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
-  stable: '0.6.1',
+  stable: '0.7.0',
   verified: '2026-12-23',
   candidate: null,
 };
@@ -95,7 +95,7 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
     ],
     [
       "Try it on your integration",
-      "<pre><code>npm install -g mcpsense@latest\nmcpsense version\nmcpsense scan ./path/to/your/mcp.json --offline --no-baseline</code></pre><p>Or install independently with Go:</p><pre><code>go install github.com/fayzkk889/MCPSense/cmd/mcpsense@latest</code></pre><p>For a synthetic walkthrough, run <code>mcpsense init --example</code> in an empty directory, then scan the generated <code>mcp.json</code>. It does not connect a real server.</p><p>MCPSense remains free and MIT licensed. <a href=\"https://mcpsense.site/docs/\">Documentation</a> · <a href=\"https://mcpsense.site/changelog/\">Changelog</a> · <a href=\"https://github.com/fayzkk889/MCPSense\">Source</a>.</p><p>If you maintain or use an MCP integration, try one real inspection. If a finding looks wrong or a description is missed, share the version, rule IDs and a redacted reproducer in <a href=\"https://github.com/fayzkk889/MCPSense/issues\">GitHub Issues</a>. Please keep credentials and private reports out of public comments.</p><p><em>Disclosure: this article was drafted with AI assistance. Its commands, release claims and demonstration are checked against the published product and retained engineering evidence.</em></p>"
+      "<pre><code>npm install -g mcpsense@latest\nmcpsense version\nmcpsense scan .</code></pre><p>Or install independently with Go:</p><pre><code>go install github.com/fayzkk889/MCPSense/cmd/mcpsense@latest</code></pre><p>For a synthetic walkthrough, run <code>mcpsense init --example</code> in an empty directory, then scan the generated <code>mcp.json</code>. It does not connect a real server.</p><p>MCPSense remains free and MIT licensed. <a href=\"https://mcpsense.site/docs/\">Documentation</a> · <a href=\"https://mcpsense.site/changelog/\">Changelog</a> · <a href=\"https://github.com/fayzkk889/MCPSense\">Source</a>.</p><p>If you maintain or use an MCP integration, try one real inspection. If a finding looks wrong or a description is missed, share the version, rule IDs and a redacted reproducer in <a href=\"https://github.com/fayzkk889/MCPSense/issues\">GitHub Issues</a>. Please keep credentials and private reports out of public comments.</p><p><em>Disclosure: this article was drafted with AI assistance. Its commands, release claims and demonstration are checked against the published product and retained engineering evidence.</em></p>"
     ]
   ],
   "sources": [
@@ -167,6 +167,20 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
 ];
 
 export const releases = [
+  {
+    version: '0.7.0', status: 'Released', date: '2026-12-23', title: 'A scan you can use on your own project.',
+    intro: 'The scanner now follows where a value comes from. It finds what it used to miss, leaves ordinary code alone and says what it left out.',
+    items: [
+      'Version 0.6.1 could give 100/100 to a JavaScript server that ran a caller’s text in a shell. If you relied on a clean result, scan again.',
+      'It reads every JavaScript and TypeScript file type, and finds login keys being sent out, unchecked file paths and unsafe loading.',
+      'Scanning a folder now looks up the packages in your npm lockfile. Their names and versions go to OSV.dev; <code>--offline</code> turns that off.',
+      'The report lists what it left out, and one odd file no longer stops the scan.',
+      '<code>mcpsense status</code> shows every protected app and server right after installing.',
+      'Uninstalling after you changed your settings leaves one copy from before, and tells you where it is.',
+    ],
+    note: 'No scanner finds everything. The release notes say how many new samples this one missed.',
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.7.0', label: 'Read the release notes',
+  },
   {
     version: '0.6.1', status: 'Released', date: '2026-12-23', title: 'It checks who asked.',
     intro: 'MCPSense compares each action with what you asked for and with what outside content asked for, and waits for your yes when it can’t tell.',

@@ -10,6 +10,7 @@ type DependencyInventory struct {
 }
 
 type Dependency struct {
+	File       string `json:"file,omitempty"` // set when several lockfiles were read
 	Path       string `json:"path"`
 	Name       string `json:"name,omitempty"`
 	Version    string `json:"version,omitempty"`

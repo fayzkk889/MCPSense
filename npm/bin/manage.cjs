@@ -70,7 +70,12 @@ function commandIn(dir) {
   const names = process.platform === 'win32' ? ['mcpsense.exe','mcpsense.com','mcpsense.cmd','mcpsense.bat','mcpsense.ps1','mcpsense'] : ['mcpsense'];
   return names.map(n => path.join(dir,n)).filter(exists);
 }
-function pathDirs(env) { return (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean).map(d => path.resolve(d.replace(/^"|"$/g,''))); }
+// npm puts the node_modules/.bin of nearby folders on PATH while it installs.
+// They are not on the user's own PATH, so a copy in one of them hides nothing.
+function pathDirs(env) {
+  return (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean).map(d => path.resolve(d.replace(/^"|"$/g,'')))
+    .filter(d => !/[\\/]node_modules[\\/]\.bin$/.test(d));
+}
 function firstCommand(env) {
   for (const dir of pathDirs(env)) { const files = commandIn(dir); if (files.length) return {dir, files}; }
   return null;

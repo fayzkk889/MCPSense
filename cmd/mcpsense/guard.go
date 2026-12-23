@@ -199,6 +199,11 @@ func guardStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(out, "MCPSense %s, protection mode: %s\n", version, policy.Mode)
 			names, states := agentProtection()
+			moreNames, moreStates := connectedApps()
+			names, states = append(names, moreNames...), append(states, moreStates...)
+			if err := store.Writable(); err != nil {
+				fmt.Fprintf(out, "PROBLEM: MCPSense cannot save its records in %s (%v). Protection is weaker until this is fixed.\n", displayPath(store.Dir), err)
+			}
 			for i, name := range names {
 				fmt.Fprintf(out, "%s: %s\n", name, states[i])
 			}
@@ -210,7 +215,11 @@ func guardStatusCmd() *cobra.Command {
 			servers, open := currentServers(servers)
 			fmt.Fprintf(out, "Protected MCP servers: %d\n", len(servers))
 			for _, s := range servers {
-				fmt.Fprintf(out, "  %-40s %d tools\n", s.Name, len(s.Tools))
+				if s.Updated.IsZero() {
+					fmt.Fprintf(out, "  %-40s ready; its app has not started it yet\n", s.Name)
+					continue
+				}
+				fmt.Fprintf(out, "  %-40s %d %s\n", s.Name, len(s.Tools), plural(len(s.Tools), "tool"))
 			}
 			if len(open) > 0 {
 				fmt.Fprintf(out, "Not protected: %s\n  Run mcpsense install to protect them. Some apps restore their own built-in servers when they restart.\n", strings.Join(open, ", "))

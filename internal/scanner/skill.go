@@ -99,6 +99,9 @@ func (s *Scanner) scanSkill(target string, ctx *checks.ScanContext) error {
 			}
 		}
 		if isSkillFile(path) {
+			if !d.Type().IsRegular() && utils.LinksInside(target, path) {
+				return nil // CLAUDE.md that points at AGENTS.md is read once
+			}
 			data, readErr := utils.ReadInput(path)
 			if readErr != nil {
 				return readErr

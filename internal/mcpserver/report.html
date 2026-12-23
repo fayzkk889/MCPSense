@@ -84,7 +84,7 @@
     const threshold = report.min_severity && report.min_severity !== 'info'
       ? '\nMinimum reported severity: ' + report.min_severity
       : '';
-    byId('coverage').textContent = 'Inspected ' + (report.coverage.surfaces || []).join(', ') + '\nBaseline ' + report.coverage.baseline + ' · Advisories ' + report.coverage.advisories + threshold + '\n' + report.security_assessment.limitation;
+    byId('coverage').textContent = 'Inspected ' + (report.coverage.surfaces || []).join(', ') + '\nBaseline ' + report.coverage.baseline + ' · Advisories ' + report.coverage.advisories + threshold + '\n' + report.security_assessment.limitation + (report.coverage.notes || []).map(n => '\nLeft out: ' + n).join('');
     render();
   }
   const send = message => window.parent.postMessage({jsonrpc:'2.0', ...message}, '*');

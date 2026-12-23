@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/fayzkk889/MCPSense/internal/guard"
@@ -130,8 +132,8 @@ func genericTarget(path string) guardTarget {
 
 // currentServers compares what MCPSense has seen with what the apps' settings
 // say now. An app can rewrite its settings and drop the protection, so memory
-// alone is not proof. It returns the servers protected today and the local
-// ones that are not.
+// alone is not proof. It returns the servers protected today, including those
+// no app has started yet, and the local ones that are not.
 func currentServers(known []*guard.ServerPins) (protected []*guard.ServerPins, open []string) {
 	_, _, platform, err := mcpLaunchInfo()
 	if err != nil {
@@ -173,7 +175,64 @@ func currentServers(known []*guard.ServerPins) (protected []*guard.ServerPins, o
 		// Servers wrapped by hand or in project files are not in these settings.
 		if now[s.Name] || !apps[app] || unread[app] || strings.HasPrefix(rest, "project ") {
 			protected = append(protected, s)
+			delete(now, s.Name)
 		}
 	}
+	for name := range now {
+		protected = append(protected, &guard.ServerPins{Name: name})
+	}
+	sort.Slice(protected, func(i, j int) bool { return protected[i].Name < protected[j].Name })
 	return protected, open
+}
+
+// connectedApps describes the apps without hooks, where MCPSense checks what
+// goes to and from their MCP servers. Without this, status would not mention
+// an app that install has just connected.
+func connectedApps() (names, states []string) {
+	_, _, platform, err := mcpLaunchInfo()
+	if err != nil {
+		return nil, nil
+	}
+	targets, err := guardTargets("", ".", platform)
+	if err != nil {
+		return nil, nil
+	}
+	type app struct {
+		connected, unread bool
+		checked           int
+	}
+	apps, order := map[string]*app{}, []string{}
+	for _, t := range targets {
+		if t.Scope != "" || t.Client == "claude-code" || contains(guard.HookApps, t.Client) {
+			continue
+		}
+		a := apps[t.Client]
+		if a == nil {
+			a = &app{}
+			apps[t.Client], order = a, append(order, t.Client)
+		}
+		if _, _, err := editServerConfig(t, func(_, server string, l launch) (*launch, string) {
+			if guardedAt(l.Args) >= 0 {
+				a.checked++
+			} else if _, note := wrapLaunch("mcpsense", nil, "x", "", server, l); strings.Contains(note, "MCPSense itself") {
+				a.connected = true
+			}
+			return nil, ""
+		}); err != nil {
+			a.unread = true
+		}
+	}
+	for _, client := range order {
+		a, state := apps[client], "not protected yet; run "+typed()+" install"
+		switch {
+		case a.checked > 0:
+			state = fmt.Sprintf("protected (%d MCP %s)", a.checked, plural(a.checked, "server"))
+		case a.connected:
+			state = "connected, no other MCP servers to protect yet"
+		case a.unread:
+			state = "its settings could not be read"
+		}
+		names, states = append(names, appNames[client]), append(states, state)
+	}
+	return names, states
 }

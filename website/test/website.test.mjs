@@ -150,7 +150,7 @@ test('the local fonts retain their licenses and motion remains finite with reduc
 
 test('the homepage states the protection results together with what got through', async () => {
   const home = await readFile(join(dist,'index.html'),'utf8');
-  for (const fact of ['180 of 197', '8 of 20', '92 of 29,049', '27 of 144', 'npx mcpsense@latest install']) assert.ok(home.includes(fact),fact);
+  for (const fact of ['180 of 197', '8 of 20', '92 of 29,049', '27 of 144', 'npx mcpsense@latest install', 'Prompt injection', 'Vulnerable dependencies', 'Poisoned MCP tools', 'Unsafe server code', 'Skills and agent files', 'Stolen secrets', 'Backdoors', 'Fraud']) assert.ok(home.includes(fact),fact);
   assert.equal((home.match(/class="missed"/g)||[]).length, 17 + 12);
   assert.doesNotMatch(home,/foolproof|unbreakable|100% (?:safe|secure)|nothing gets through/i);
 });

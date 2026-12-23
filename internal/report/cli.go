@@ -78,6 +78,9 @@ func (r *CLIReporter) writeHeader(w io.Writer, report *models.Report) {
 		fmt.Fprintln(w, "  Baseline coverage: "+report.Coverage.BaselineWarning)
 	}
 	if report.Dependencies != nil {
+		if report.Coverage.Advisories == "completed" {
+			fmt.Fprintln(w, "  Packages: looked up in the public vulnerability database OSV.dev; --offline turns that off.")
+		}
 		unresolved := 0
 		for _, dep := range report.Dependencies.Packages {
 			if dep.Unresolved != "" {
@@ -85,7 +88,7 @@ func (r *CLIReporter) writeHeader(w io.Writer, report *models.Report) {
 			}
 		}
 		fmt.Fprintf(w, "  Dependency inventory: %d declared entries; %d unresolved; advisories %s.\n", len(report.Dependencies.Packages), unresolved, report.Coverage.Advisories)
-		fmt.Fprintln(w, "  Scope: selected npm lockfile only; installed code and effective security settings are not verified.")
+		fmt.Fprintln(w, "  Scope: npm lockfiles only; installed code and effective security settings are not verified.")
 		if unresolved > 0 {
 			fmt.Fprintln(w, "  Unresolved entries have not been checked for advisories; inspect JSON dependencies.packages.")
 		}
@@ -191,6 +194,12 @@ func (r *CLIReporter) writeSummary(w io.Writer, report *models.Report) {
 
 	fmt.Fprintf(w, "  %s\n", divider)
 
+	for i, note := range report.Coverage.Notes {
+		if i == 0 {
+			fmt.Fprintln(w, "\n  "+colorMedium.Sprint("What this scan left out"))
+		}
+		fmt.Fprintf(w, "  - %s\n", note)
+	}
 	fmt.Fprintln(w)
 	star := "\u2b50"
 	if r.NoColor {

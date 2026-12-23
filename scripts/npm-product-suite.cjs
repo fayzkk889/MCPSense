@@ -14,7 +14,8 @@ const commands = [
   ['--test','npm/management.test.cjs','npm/runtime.test.cjs','internal/nodebridge/node.test.cjs','scripts/npm-stdio.test.cjs','scripts/product.test.mjs','scripts/mcp.test.cjs','scripts/security-boundary.test.cjs','scripts/advisory-boundary.test.cjs'],
   ['scripts/product-acceptance.mjs'],['scripts/persona-acceptance.mjs'],['scripts/product-live-acceptance.mjs'],
   ['scripts/baseline-acceptance.mjs'],['scripts/threat-review.mjs'],['scripts/dependency-acceptance.mjs'],['scripts/fresh-product-retest.mjs'],['scripts/user-product-retest.mjs'],['scripts/boundary-acceptance.cjs']];
-for (const args of commands) {
+// Optional: only the parts whose name contains this text, so that parts can run side by side.
+for (const args of commands.filter(a=>!process.argv[2] || a.join(" ").includes(process.argv[2]))) {
   env.MCPSENSE_ACCEPTANCE_DIR=path.join(output,args.includes('scripts/product-live-acceptance.mjs')?'live':'core');
   const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:'inherit',windowsHide:true,timeout:args.includes('scripts/boundary-acceptance.cjs')?600000:300000});
   if(result.error || result.status!==0) {console.error('npm product suite failed: '+args.join(' '));process.exit(result.status || 1);}

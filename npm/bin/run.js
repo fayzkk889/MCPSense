@@ -23,7 +23,7 @@ function runCLI(args, runtime = require('./wasm.js').runWasm) {
 // protected server stops first, its app still holds that input open, so the app
 // would wait for its full connection timeout instead of seeing the server end.
 function finish(status, args, proc = process) {
-  if (proc.platform === 'win32' && args[0] === 'guard' && args[1] === 'run') proc.kill(proc.pid, 'SIGKILL');
+  if (proc.platform === 'win32' && args[0] === 'guard' && args[1] === 'run' && args.includes('--')) proc.kill(proc.pid, 'SIGKILL');
   else proc.exit(status);
 }
 module.exports = { finish, runCLI, managesUpdate, installsFromNpx, usesInstalled };

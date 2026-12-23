@@ -16,7 +16,7 @@ func TestPutBack(t *testing.T) {
 		left      int    // copies that stay
 	}{
 		"nothing else changed":        {"settings.json", `{"theme":"dark","mcpServers":{}}`, map[string]string{"settings.json-1": "{ \"theme\": \"dark\" }\n", "settings.json-2": wired}, "{ \"theme\": \"dark\" }\n", 0},
-		"the user changed it since":   {"settings.json", `{"theme":"light"}`, map[string]string{"settings.json-1": `{"theme":"dark"}`, "settings.json-2": wired}, `{"theme":"light"}`, 2},
+		"the user changed it since":   {"settings.json", `{"theme":"light"}`, map[string]string{"settings.json-1": `{"theme":"dark"}`, "settings.json-2": wired}, `{"theme":"light"}`, 1},
 		"MCPSense made the file":      {"hooks.json", `{"version":1}`, map[string]string{"hooks.json-1": wired}, "", 0},
 		"it was an empty file":        {"settings.json", `{}`, map[string]string{"settings.json-1": ""}, "", 0},
 		"the user's file was empty":   {"mcp.json", `{"mcpServers":{}}`, map[string]string{"mcp.json-1": `{"mcpServers": {}}`}, `{"mcpServers": {}}`, 0},

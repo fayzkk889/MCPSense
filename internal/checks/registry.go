@@ -11,17 +11,22 @@ type ScanContext struct {
 	Context        context.Context
 	Dependencies   *models.DependencyInventory
 	InputPaths     []string
+	Root           string // what the user asked to scan
 	ManifestFile   string
 	ComponentFiles map[string]string
 	Errors         []error
 	AdvisoryState  string
 	AdvisoryScope  string
+	Notes          []string // what was not checked, in plain words
+	Discovered     bool     // the lockfiles were found in a folder, not chosen
 	Manifest       *models.MCPManifest
 	ClientConfig   *models.MCPClientConfig
 	SourceFiles    map[string]string
 	SkillFiles     map[string]string // path -> content, for skill scanning
 	AgentSettings  map[string]string // path -> content: agent settings and repository .env files; never echo values
 	Patterns       *detection.PatternEngine
+	screened       map[string][]sourceHit // source files already looked at
+	linked         *sourceLinks           // the source files, read together
 }
 
 // Check defines the interface all checks must implement.
