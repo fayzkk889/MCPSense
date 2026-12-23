@@ -60,7 +60,7 @@ func fileName(name string) string {
 
 func (s *Store) readJSON(path string, v interface{}) (bool, error) {
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -145,7 +145,7 @@ func (s *Store) SavePins(p *ServerPins) error {
 // ListServers returns every server the guard has seen.
 func (s *Store) ListServers() ([]*ServerPins, error) {
 	entries, err := os.ReadDir(s.path("servers"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Store) RemovePending(id string) { _ = os.Remove(s.path("pending", id+".
 
 func (s *Store) ListPending() ([]Pending, error) {
 	entries, err := os.ReadDir(s.path("pending"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -495,7 +495,7 @@ func (s *Store) Audit(r AuditRecord) {
 // RecentAudit returns up to n of the latest records.
 func (s *Store) RecentAudit(n int) ([]AuditRecord, error) {
 	data, err := os.ReadFile(s.path("audit.jsonl"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {

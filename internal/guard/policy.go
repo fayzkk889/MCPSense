@@ -7,9 +7,11 @@ package guard
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // Mode selects how decisions are applied.
@@ -44,6 +46,13 @@ type Policy struct {
 // DefaultPolicy is used when no policy file exists.
 func DefaultPolicy() Policy { return Policy{Mode: Auto} }
 
+// notThere reports that a file cannot exist: it is not there, or part of its
+// path is a file instead of a folder. Windows says the same for both; Mac and
+// Linux do not.
+func notThere(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // LoadPolicy reads each existing file in order. Missing files are skipped;
 // unreadable or invalid files are errors so a broken policy never silently
 // weakens protection.
@@ -54,7 +63,7 @@ func LoadPolicy(paths ...string) (Policy, error) {
 			continue
 		}
 		data, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
+		if notThere(err) {
 			continue
 		}
 		if err != nil {

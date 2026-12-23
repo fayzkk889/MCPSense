@@ -44,3 +44,21 @@ func TestRecordsThatCannotBeSaved(t *testing.T) {
 		t.Error("the test file stayed")
 	}
 }
+
+func TestStateFolderBelowAFileIsReportedNotFatal(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(file, "state")
+	if p, err := LoadPolicy(filepath.Join(dir, "policy.json")); err != nil || p.Mode != Auto {
+		t.Fatalf("%v %v", p, err)
+	}
+	store := &Store{Dir: dir}
+	if store.Writable() == nil {
+		t.Fatal("a folder that cannot exist is called writable")
+	}
+	if _, err := store.ListServers(); err != nil {
+		t.Fatal(err)
+	}
+}

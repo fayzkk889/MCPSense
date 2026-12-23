@@ -136,7 +136,11 @@ func TestOrdinarySourceIsQuiet(t *testing.T) {
 }
 
 func TestSourceScreeningStaysFast(t *testing.T) {
-	big := func(s string) string { return strings.Repeat(s, (1<<17)/len(s)) }
+	size := 1 << 17
+	if raceDetector { // many times slower, and speed is not what it measures
+		size = 1 << 13
+	}
+	big := func(s string) string { return strings.Repeat(s, size/len(s)) }
 	for _, s := range []string{big("a=a+a+a;"), big("f(f("), big("(((("), big("{(a)=>"), big("`${"), big("`${a}`+"), big("a+=b\n"), big("x.tool(async({a})=>{"), big("def a(b):\n"), big("@mcp.tool\n"), big("/"), big("f'{a}'\n"), big("a = f(a, b, a)\n"), big("fetch(a);function f(a){"), big("eval(a)\n")} {
 		for _, name := range []string{"a.ts", "a.py"} {
 			start := time.Now()
