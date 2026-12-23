@@ -1,5 +1,5 @@
 export function mcpGuide({command, product}) {
-  return `<section id="mcp"><h2>03 / Connect your coding assistant</h2>
+  return `<section id="mcp"><h2>Ask your assistant to scan</h2>
     <p>Two commands. The second one finds Claude Code, Claude Desktop, Cursor, Codex and Copilot on your computer and connects MCPSense to each.</p>
     ${command('npm install -g mcpsense@latest\nmcpsense mcp install','Copy install and connect commands')}
     <p>Run it from the project you want to inspect. Requires Node.js 22+ and <strong>MCPSense 0.5.2 or newer</strong>. Go users can install with Go, then run the same second command. Your existing MCP servers and settings are kept, with a backup.</p>
@@ -27,13 +27,13 @@ export function mcpGuide({command, product}) {
     <h3>Ask for one real inspection</h3>
     <p>For a first scan in any client, connect a disposable project and run <code>mcpsense init --example</code> in its folder. Then ask your assistant:</p>
     <blockquote>Use <code>mcpsense_scan</code> to scan <code>mcp.json</code> with <code>mode: "manifest"</code>, <code>offline: true</code>, and <code>severity: "info"</code>. Give me the findings and what was inspected.</blockquote>
-    <p><a href="/blog/first-mcp-scan-in-your-assistant/">Try a guided scan with a finding and a fix →</a></p>
+    <p><a href="/blog/first-mcp-scan-in-your-assistant/">Try a guided scan with a finding and a fix</a></p>
     <h3>Permissions start small</h3>
     <p>The default server is <strong>offline and read-only</strong>, scoped to the selected root. It does not start commands found in inspected configurations or silently accept baselines. Optional network, executable startup and file-writing grants must be explicitly enabled at setup and requested by the operation. A reviewed baseline also requires human approval. A running assistant or authorized child process is not an OS sandbox.</p>
     <p>Clients that support MCP Apps can display an optional findings panel. Other clients receive the same structured report and readable findings.</p>
     <h3>Update once for both interfaces</h3>
     ${command('mcpsense update\nmcpsense version','Copy shared CLI and MCP update commands')}
     <p>Restart the client’s MCP connection to load the installed update. The client configuration continues to use the same installed command. A running connection does not silently replace its engine.</p>
-    <p><a href="${product.github}/blob/main/docs/mcp.md">Full client, permission and generic stdio setup guide →</a></p>
+    <p><a href="${product.github}/blob/main/docs/mcp.md">Full client, permission and generic stdio setup guide</a></p>
   </section>`;
 }

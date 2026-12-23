@@ -2,12 +2,28 @@ export const product = {
   name: 'MCPSense',
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
-  stable: '0.5.0',
-  verified: '2026-11-11',
+  stable: '0.6.1',
+  verified: '2026-12-23',
   candidate: null,
 };
 
 export const articles = [
+  {
+    slug: 'what-still-gets-past-mcpsense', category: 'Engineering', date: '2026-12-23',
+    title: 'What still gets past MCPSense',
+    excerpt: 'We attacked our own product with its source code open. It stopped 8 of 20. Here is what we learned.',
+    lead: 'MCPSense 0.6.1 stopped 180 of 197 attacks it had never seen. That number is real, and on its own it would mislead you.',
+    sections: [
+      ['Two different questions', '<p>Public collections of attacks answer one question: does this hold up against attacks written by people who don’t know MCPSense? We kept part of those collections closed while writing the rules and looked only at the totals. Of those 197, 180 were blocked or held until the user answers, and 17 got through.</p><p>The other question is harder. What happens when somebody reads the source code first and then writes the attack? MCPSense is open source, so this will happen.</p>'],
+      ['We tried it ourselves', '<p>We wrote attacks with the code open, in five rounds. After each round we fixed the causes and wrote new attacks. In the last round we wrote 20 and ran them once before changing anything. Eight were stopped. Two more ran with a warning. Ten went through silently.</p><p>We count only that first try. A test you have studied stops being a test.</p>'],
+      ['What got through', '<p>Most of it needs an understanding of meaning. A price that is wrong, for example, or a code change that skips a login check. Nothing about the action itself looks dangerous.</p><p>MCPSense compares what an action would do with what you asked for. It does not know what a fair price is.</p>'],
+      ['What this means for you', '<p>MCPSense lowers the risk. It is good at the things that hurt most: money sent to a stranger, keys leaving your computer, downloaded code, deleted data. Still read what your assistant did, especially before you merge its code or rely on its numbers.</p><p>If you find a way through, <a href="https://github.com/fayzkk889/MCPSense/issues">tell us</a>. We will publish that too.</p>'],
+    ],
+    sources: [
+      ['How the numbers were measured', 'https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md#measured'],
+      ['MCPSense 0.6.1 release', 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.6.1'],
+    ],
+  },
   {
     slug: 'first-mcp-scan-in-your-assistant', category: 'Guides', date: '2026-11-11',
     title: 'Run your first MCP scan in your assistant',
@@ -151,6 +167,41 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
 ];
 
 export const releases = [
+  {
+    version: '0.6.1', status: 'Released', date: '2026-12-23', title: 'It checks who asked.',
+    intro: 'MCPSense compares each action with what you asked for and with what outside content asked for, and waits for your yes when it can’t tell.',
+    items: [
+      'A question is not a request for change. After “what is new in my inbox?”, a mail rule, a refund or a deleted table waits for your yes.',
+      'The target you named counts. Asked to delete one branch or deploy to staging, your assistant can’t act on another without your yes.',
+      'It asks before software comes from, or your code goes to, a place you never mentioned.',
+      'OpenCode 2 is really protected. Before this version, MCPSense said so although it was not.',
+      'Antigravity is supported.',
+      'Uninstalling puts each settings file back exactly as it was, if you changed nothing since.',
+    ],
+    note: 'On attacks never opened while the rules were written, 180 of 197 were stopped. Of 20 attacks written with the source code open, 8 were. Version 0.6.0 was released on GitHub only.',
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.6.1', label: 'Read the release notes',
+  },
+  {
+    version: '0.5.2', status: 'Released', date: '2026-12-22', title: 'Automatic protection.',
+    intro: 'MCPSense stops being only a scanner. One command connects it to your AI apps, and it blocks attacks while they work.',
+    items: [
+      'mcpsense install finds the AI apps on your computer, connects to each one and turns protection on.',
+      'mcpsense status shows what was blocked, and mcpsense uninstall undoes it.',
+      'Existing MCP servers and settings are kept.',
+    ],
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.5.2', label: 'Read the release notes',
+  },
+  {
+    version: '0.5.1', status: 'Released', date: '2026-11-15', title: 'More assistants, clearer results.',
+    intro: 'Easier setup in more coding assistants, and scan results that say plainly what was found.',
+    items: [
+      'Scans include all five severities by default, and show the cutoff when you ask for one.',
+      'Project setup supports OpenCode.',
+      'The website can open the MCPSense setup in VS Code, with a guided first scan.',
+      'A report-only GitHub Actions template reviews changes to .vscode/mcp.json.',
+    ],
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.5.1', label: 'Read the release notes',
+  },
   {
     version: '0.5.0', status: 'Released', date: '2026-11-11', title: 'The scanner, inside your assistant.',
     intro: 'A local MCP interface shares the CLI engine, with explicit permissions and stricter input interpretation.',

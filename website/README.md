@@ -1,8 +1,10 @@
-# MCPSense — signal inspection
+# MCPSense website
 
-A static, MIT-licensed website for **mcpsense.site**. A wide metadata trace, finite scan sweep and interactive drift comparison make the product's trust boundary concrete. The graphite/orange identity, technical sans-serif type and full-width composition separate it from the earlier paper/serif design and Lore. See the [eight-site design study](DESIGN-RESEARCH-2026-10-26.md).
+A static, MIT-licensed website for **mcpsense.site**. Everything on it shows one action: an order that did not come from you, caught before it runs. The mark is an M whose valley holds a ball, and the film, the homepage and the favicon use the same shape (`brand.mjs`).
 
-No custom cursor, framework, account or database is used. Motion can pause/resume/replay and respects reduced-motion preferences; essential content remains visible without animation. The source adds no analytics; the existing Cloudflare Web Analytics integration remains permitted by the content security policy.
+Yellow means "held, waiting for you". It is not decoration. Red appears only for a blocked action. Claims come from `docs/guard.md`, and the results are always shown with what got through. The answers in "See what it does" are copied from the released program: capture them again when they change.
+
+No framework, account or database is used. The film plays muted, pauses out of view and stays still for visitors who prefer reduced motion. The source adds no analytics; the existing Cloudflare Web Analytics integration remains permitted by the content security policy.
 
 ## Build, test, preview
 
@@ -16,20 +18,21 @@ node website/server.mjs
 node website/verify-public.mjs
 ```
 
-Open the printed loopback URL. The development server is not deployed. `website/dist/` contains the entire uploadable site: eleven HTML pages, local CSS/JavaScript/SVG, RSS, a sitemap, robots and Cloudflare security headers. It is ignored by Git and rebuilt from tracked sources.
+Open the printed loopback URL. The development server is not deployed. `website/dist/` contains the entire uploadable site: twelve HTML pages, local CSS/JavaScript/SVG, RSS, a sitemap, robots and Cloudflare security headers. It is ignored by Git and rebuilt from tracked sources.
 
 ## Content and release truth
 
 - `content.mjs`: articles, release records and the dated public-channel snapshot.
 - `build.mjs`: shared layouts and generated HTML, feed and headers.
-- `views/home.mjs`: the signal-inspection homepage and illustrative metadata trace.
+- `views/home.mjs`: the homepage. `views/protection.mjs` and `views/mcp-guide.mjs`: parts of the guide.
+- `brand.mjs`: the logo.
 - `src/`: presentation and browser interactions.
-- `src/motion.js`: finite, pausable illustration; no scanner or submission endpoint.
-- `src/fonts/`: self-hosted IBM Plex Sans Latin font and its original SIL Open Font License. The font retains that separate license; project code remains MIT. No visitor request goes to a font CDN.
+- `src/film.js`: plays, pauses and unmutes the film.
+- `src/fonts/`: self-hosted Mona Sans and Commit Mono with their SIL Open Font Licenses. The fonts retain that separate license; project code remains MIT. No visitor request goes to a font CDN.
 - Blog articles are dated engineering notes. Their sources and historical limitations remain explicit.
 - A browser shows “Latest stable” only after npm **and** GitHub agree on a valid public, non-prerelease version. A mismatch is visible. An outage retains a dated snapshot rather than claiming freshness.
 - If both channels move beyond the saved snapshot, the changelog links to the newer public release and retires a superseded candidate entry. Update the detailed editorial release notes in `content.mjs` after an approved release.
-- npm and Go are independent install routes. `@latest` refers to published releases, not a source branch. The dated snapshot is 0.5.0, verified on npm and GitHub on 11 November 2026. A null candidate means no unpublished candidate is advertised.
+- npm and Go are independent install routes. `@latest` refers to published releases, not a source branch. The dated snapshot is 0.6.1, verified on npm and GitHub on 23 December 2026. A null candidate means no unpublished candidate is advertised.
 
 ## Existing Cloudflare hosting
 
