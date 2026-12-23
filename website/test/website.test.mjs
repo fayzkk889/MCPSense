@@ -133,14 +133,33 @@ test('static package has no inline executables, install scripts, trackers or ext
   assert.doesNotMatch(headers,/unsafe-inline|unsafe-eval/);
 });
 
-test('the local font retains its license and motion remains finite with reduced-motion support', async () => {
-  const font = await readFile(join(dist,'assets/fonts/ibm-plex-sans-latin.woff2'));
-  assert.equal(font.subarray(0,4).toString('ascii'),'wOF2');
+test('the local fonts retain their licenses and motion remains finite with reduced-motion support', async () => {
+  for (const name of ['mona-sans-latin.woff2','commit-mono-latin.woff2']) {
+    const font = await readFile(join(dist,'assets/fonts',name));
+    assert.equal(font.subarray(0,4).toString('ascii'),'wOF2');
+  }
   const license = await readFile(join(dist,'assets/fonts/OFL.txt'),'utf8');
   assert.match(license,/SIL OPEN FONT LICENSE Version 1\.1/);
-  assert.match(license,/IBM Corp/);
+  assert.match(license,/Mona Sans/);
+  assert.match(license,/Commit Mono/);
   const css = await readFile(join(dist,'assets/site.css'),'utf8');
   assert.match(css,/prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(css,/\binfinite\b/);
   assert.doesNotMatch(css,/url\(["']?https?:/);
+});
+
+test('the homepage states the protection results together with what got through', async () => {
+  const home = await readFile(join(dist,'index.html'),'utf8');
+  for (const fact of ['180 of 197', '8 of 20', '92 of 29,049', '27 of 144', 'npx mcpsense@latest install']) assert.ok(home.includes(fact),fact);
+  assert.equal((home.match(/class="missed"/g)||[]).length, 17 + 12);
+  assert.doesNotMatch(home,/foolproof|unbreakable|100% (?:safe|secure)|nothing gets through/i);
+});
+
+test('every image and film file is real', async () => {
+  const start = {'film.mp4':['ftyp',4],'film-poster.jpg':['\xff\xd8\xff',0],'share.png':['PNG',1],'icon-180.png':['PNG',1]};
+  for (const [name,[bytes,at]] of Object.entries(start)) {
+    const data = await readFile(join(dist,'assets',name));
+    assert.equal(data.subarray(at,at+bytes.length).toString('latin1'),bytes,name);
+    assert.ok(data.length < 25 * 1024 * 1024, name + ' is over the hosting limit for one file');
+  }
 });
