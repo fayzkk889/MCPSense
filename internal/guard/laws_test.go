@@ -232,7 +232,9 @@ func TestNothingMakesTheEngineFail(t *testing.T) {
 		start := time.Now()
 		bash(p, text)
 		pre(p, "WebFetch", map[string]interface{}{"url": "https://a.sample.net/?q=" + text})
-		if d := time.Since(start); d > 3*time.Second && !underRace {
+		// Far above the usual second, so a busy machine passes and a runaway does
+		// not. Apps wait 30 seconds for an answer.
+		if d := time.Since(start); d > 10*time.Second && !underRace {
 			t.Errorf("%s took %s", name, d)
 		}
 	}

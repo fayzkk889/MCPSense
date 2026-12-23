@@ -8,7 +8,7 @@ You need [Node.js 22 or newer](https://nodejs.org/en/download). The command is t
 npx mcpsense@latest install
 ```
 
-Then restart your AI apps and work as usual. It finds Claude Code, Claude Desktop, Cursor, Codex, Copilot, VS Code, Gemini CLI and others, keeps your servers, and blocks attacks by itself. `npx mcpsense status` shows what it blocked; `npx mcpsense uninstall` undoes it. [What it covers and its limits](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md).
+Then restart your AI apps and work as usual. It finds Claude Code, Claude Desktop, Cursor, Codex, Copilot, VS Code, Gemini CLI and others, keeps your servers, and blocks attacks by itself. It asks you only when an action cannot be undone and it cannot tell whether you meant it. `npx mcpsense status` shows what it blocked; `npx mcpsense uninstall` undoes it. [What it covers and its limits](https://github.com/fayzkk889/MCPSense/blob/main/docs/guard.md).
 
 ## Scan from the command line
 

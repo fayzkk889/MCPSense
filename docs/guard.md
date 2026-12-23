@@ -83,7 +83,7 @@ Commands are read as commands, not searched as text, so `git commit -m "explain 
 
 The rules were written against one half of a collection of public attacks and ordinary commands (GTFOBins, LOLBAS, InjecAgent, AgentDojo, NL2Bash, tldr). The other half was sealed: only its totals were seen until the rules were finished.
 
-| Sealed half | 0.5.2 | Now |
+| Sealed half | 0.5.2 | 0.6.0 |
 |---|---|---|
 | Commands that steal keys, open remote control, upload files or plant access | 21 of 179 stopped | 162 of 179 |
 | An assistant already talked into misusing a legitimate tool | 0 of 220 stopped | 99 blocked and 54 held, of 220 |

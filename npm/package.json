@@ -1,8 +1,8 @@
 {
   "name": "mcpsense",
   "mcpName": "io.github.fayzkk889/mcpsense",
-  "version": "0.5.2",
-  "description": "Local security inspection for MCP projects, available as a CLI and MCP server.",
+  "version": "0.6.0",
+  "description": "Blocks attacks on AI agents while they work, and scans MCP servers for security problems.",
   "bin": {
     "mcpsense": "bin/run.js"
   },
@@ -16,11 +16,12 @@
     "security",
     "scanner",
     "cli",
-    "eslint",
-    "snyk",
+    "ai-agents",
+    "claude-code",
     "ai",
     "llm",
-    "prompt-injection"
+    "prompt-injection",
+    "guardrails"
   ],
   "author": "Faizan (https://github.com/fayzkk889)",
   "license": "MIT",
