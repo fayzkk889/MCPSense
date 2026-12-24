@@ -9,14 +9,38 @@ import (
 	"github.com/fayzkk889/MCPSense/internal/utils"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 )
 
 func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
-	files, err := utils.DiscoverSourceFiles(target)
+	found, err := utils.DiscoverSourceFiles(target, false)
 	if err != nil {
 		return err
 	}
-	ctx.SourceFiles = files
+	if len(found.Files) == 0 && len(found.Built) > 0 { // a published package has only built files
+		if found, err = utils.DiscoverSourceFiles(target, true); err != nil {
+			return err
+		}
+	}
+	ctx.SourceFiles = found.Files
+	note := func(paths []string, text string) {
+		if len(paths) == 0 {
+			return
+		}
+		names := []string{}
+		for _, path := range paths {
+			names = append(names, s.short(target, path))
+		}
+		verb := " was "
+		if len(names) > 1 {
+			verb = " were "
+		}
+		ctx.Notes = append(ctx.Notes, some(names)+verb+text)
+	}
+	note(found.Large, "NOT checked, because MCPSense reads files up to 4 MB.")
+	note(found.Closed, "NOT checked, because MCPSense could not open it or it links to somewhere else.")
+	note(found.Built, "NOT checked, because it holds built files. To check them, scan that folder itself.")
 	total := 0
 	count := 0
 	return filepath.WalkDir(target, func(path string, d os.DirEntry, walkErr error) error {
@@ -38,6 +62,10 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 		if count > 10000 {
 			return fmt.Errorf("configuration file count limit exceeded")
 		}
+		if !d.Type().IsRegular() && utils.LinksInside(target, path) {
+			return nil // read by its own name
+		}
+		name := s.short(target, path)
 		b, err := utils.ReadInput(path)
 		if err != nil {
 			return err
@@ -48,8 +76,19 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 		}
 		b = []byte(stripBOM(string(b)))
 		var raw map[string]json.RawMessage
+		// These names belong to MCP. The others are used for many things.
+		ours := d.Name() != "manifest.json" && d.Name() != "package.json"
 		if jsonpolicy.Unmarshal(b, &raw) != nil {
-			return fmt.Errorf("invalid discovered JSON input; scan coverage incomplete")
+			if ours {
+				b = jsonpolicy.Plain(b)
+			}
+			if err := jsonpolicy.Unmarshal(b, &raw); err != nil {
+				if !ours && !mentionsMCP.Match(b) {
+					ctx.Notes = append(ctx.Notes, name+" was NOT checked, because it is not valid JSON.")
+					return nil
+				}
+				return fmt.Errorf("%s is not valid JSON, so it could not be checked: %v", name, err)
+			}
 		}
 		if d.Name() == "package.json" {
 			embedded, ok := raw["mcp"]
@@ -58,24 +97,27 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 			}
 			b = embedded
 			if jsonpolicy.Unmarshal(b, &raw) != nil {
-				return fmt.Errorf("invalid embedded MCP metadata")
+				return fmt.Errorf("the \"mcp\" part of %s could not be read", name)
 			}
 		}
 		if _, ok := raw["mcpServers"]; ok {
-			return mergeConfig(b, path, ctx)
+			return mergeConfig(b, path, name, ctx)
 		}
 		if _, ok := raw["servers"]; ok {
-			return mergeConfig(b, path, ctx)
+			return mergeConfig(b, path, name, ctx)
 		}
-		if raw["name"] == nil && raw["tools"] == nil && raw["resources"] == nil && raw["prompts"] == nil {
-			return fmt.Errorf("discovered MCP candidate has an unsupported shape; scan explicitly after review")
+		if raw["tools"] == nil && raw["resources"] == nil && raw["prompts"] == nil && (raw["name"] == nil || otherManifest(raw)) {
+			if ours && len(raw) > 0 && d.Name() != "claude_desktop_config.json" {
+				ctx.Notes = append(ctx.Notes, name+" lists no MCP servers or tools, so there was nothing in it to check.")
+			}
+			return nil // a manifest.json of a web app, a browser extension or a build tool
 		}
 		if ctx.Manifest != nil {
-			return fmt.Errorf("multiple manifests discovered; scan each with --mode manifest to preserve component boundaries")
+			return fmt.Errorf("this folder describes two MCP servers, in %s and %s. Scan each file by itself", s.short(target, ctx.ManifestFile), name)
 		}
 		var m models.MCPManifest
 		if jsonpolicy.Unmarshal(b, &m) != nil {
-			return fmt.Errorf("invalid discovered manifest")
+			return fmt.Errorf("%s could not be read as an MCP manifest", name)
 		}
 		ctx.Manifest = &m
 		ctx.ManifestFile = path
@@ -83,10 +125,29 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 		return nil
 	})
 }
+
+var mentionsMCP = regexp.MustCompile(`"(?:mcpServers|tools|resources|prompts|inputSchema)"`)
+
+// otherManifest reports a manifest.json that is not about MCP.
+func otherManifest(raw map[string]json.RawMessage) bool {
+	if raw["manifest_version"] != nil && raw["server"] == nil {
+		return true
+	}
+	for _, key := range []string{"start_url", "icons", "display", "short_name", "theme_color", "background_color"} {
+		if raw[key] != nil && raw["server"] == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func parseConfig(b []byte) (*models.MCPClientConfig, error) {
 	var raw map[string]json.RawMessage
 	if jsonpolicy.Unmarshal(b, &raw) != nil {
-		return nil, fmt.Errorf("invalid MCP client configuration JSON")
+		b = jsonpolicy.Plain(b)
+		if err := jsonpolicy.Unmarshal(b, &raw); err != nil {
+			return nil, fmt.Errorf("these MCP settings are not valid JSON: %v", err)
+		}
 	}
 	entries, ok := raw["mcpServers"]
 	if !ok {
@@ -101,17 +162,20 @@ func parseConfig(b []byte) (*models.MCPClientConfig, error) {
 	}
 	return &models.MCPClientConfig{MCPServers: servers}, nil
 }
-func mergeConfig(b []byte, path string, ctx *checks.ScanContext) error {
+func mergeConfig(b []byte, path, short string, ctx *checks.ScanContext) error {
 	c, err := parseConfig(b)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", short, err)
 	}
 	if ctx.ClientConfig == nil {
 		ctx.ClientConfig = &models.MCPClientConfig{MCPServers: map[string]models.MCPServerEntry{}}
 	}
 	for name, e := range c.MCPServers {
-		if _, ok := ctx.ClientConfig.MCPServers[name]; ok {
-			return fmt.Errorf("duplicate server names across configurations; scan configs separately")
+		if same, ok := ctx.ClientConfig.MCPServers[name]; ok {
+			if reflect.DeepEqual(same, e) {
+				continue // set up the same way for two apps
+			}
+			name += " (" + short + ")"
 		}
 		ctx.ClientConfig.MCPServers[name] = e
 		if ctx.ComponentFiles == nil {

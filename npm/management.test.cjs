@@ -57,3 +57,11 @@ test('bridge rejects line breaks and quotes and disables delayed expansion',()=>
   assert.throws(()=>bridge('bad\npath'));assert.throws(()=>bridge('bad"path'));
   const text=bridge('C:\\a & b % p !\\run.js');assert.ok(text.includes('DisableDelayedExpansion'));assert.ok(text.includes('%% p !'));assert.ok(!text.includes('call '));
 });
+test('a copy in a project folder does not stop a global installation',t=>{
+  const o=setup(t),local=path.join(o.prefix,'..','shop','node_modules','.bin'),name=process.platform==='win32'?'mcpsense.cmd':'mcpsense';
+  fs.mkdirSync(local,{recursive:true});fs.writeFileSync(path.join(local,name),'the project copy');
+  const own=path.join(layout(o.prefix).bin,name);
+  if(process.platform==='win32')fs.writeFileSync(own,'node_modules/mcpsense/bin/run.js');else fs.symlinkSync(o.entry,own);
+  assert.equal(repair({...o,env:{PATH:local+path.delimiter+layout(o.prefix).bin}}).command,own);
+  assert.equal(fs.readFileSync(path.join(local,name),'utf8'),'the project copy');
+});

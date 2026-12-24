@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,7 +296,7 @@ func installCmd() *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		if len(detected) == 0 {
-			return fmt.Errorf("no supported AI app was found for this user. Supported: %s", guardClients)
+			return fmt.Errorf("no AI app to protect was found on this computer yet.\nInstall one and open it once, then run this command again. MCPSense works with Claude Code, Claude Desktop, Cursor, Codex, Copilot CLI, VS Code, Gemini CLI, Windsurf, Cline, Qwen Code, OpenCode, Antigravity and Zed.\nYou can already scan a project: npx mcpsense@latest scan .")
 		}
 		fmt.Fprintf(out, "MCPSense %s\n\n", version)
 		problems, nothing := 0, "it asks you only when it cannot tell what you meant"
@@ -436,8 +437,9 @@ func uninstallCmd() *cobra.Command {
 				edited[displayPath(path)] = nil
 			}
 		}})
+		copies := []string{}
 		for path, extra := range edited {
-			putBack(path, extra)
+			copies = append(copies, putBack(path, extra)...)
 		}
 		if serverErr != nil {
 			return serverErr
@@ -451,6 +453,13 @@ func uninstallCmd() *cobra.Command {
 		}
 		if len(edited) > 0 {
 			fmt.Fprintln(out, "Your settings are back. Restart your AI apps.")
+		}
+		if len(copies) > 0 {
+			sort.Strings(copies)
+			fmt.Fprintln(out, "Some settings changed after installing, and those changes were kept. The copies from before stay here; delete them if you do not need them:")
+			for _, copied := range copies {
+				fmt.Fprintln(out, "  "+displayPath(copied))
+			}
 		}
 		if !throughNpx() {
 			fmt.Fprintln(out, "To remove the program too: "+remove)

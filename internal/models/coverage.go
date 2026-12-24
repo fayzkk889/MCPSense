@@ -18,4 +18,6 @@ type Coverage struct {
 	Advisories      string   `json:"advisories"`
 	AdvisoryScope   string   `json:"advisory_scope,omitempty"`
 	DependencyScope []string `json:"dependency_scope,omitempty"`
+	// Notes say in plain words what a person might expect to be checked and was not.
+	Notes []string `json:"notes,omitempty"`
 }

@@ -183,6 +183,42 @@ func registrySource(source, name, version string) bool {
 	return u.Path == "/"+name+"/-/"+path.Base(name)+"-"+version+".tgz"
 }
 
+// Merge joins the lockfiles found in one folder.
+func Merge(list []*models.DependencyInventory) *models.DependencyInventory {
+	if len(list) == 0 {
+		return nil
+	}
+	out := &models.DependencyInventory{Format: list[0].Format, Input: list[0].Input, SHA256: list[0].SHA256, Packages: []models.Dependency{}}
+	if len(list) > 1 {
+		digests := ""
+		for _, inv := range list {
+			digests += inv.SHA256
+		}
+		out.Format, out.SHA256 = "npm-locks", models.HashIdentity(digests)
+	}
+	for _, inv := range list {
+		for _, dep := range inv.Packages {
+			dep.File = inv.Input
+			out.Packages = append(out.Packages, dep)
+		}
+	}
+	return out
+}
+
+// Known returns the packages whose exact identity is certain, and how many are not.
+func Known(inv *models.DependencyInventory) (pkgs []cve.Package, unknown int) {
+	for _, dep := range inv.Packages {
+		if dep.Unresolved != "" {
+			if dep.Unresolved != "local_or_workspace_dependency" { // the project's own code
+				unknown++
+			}
+			continue
+		}
+		pkgs = append(pkgs, cve.Package{Name: dep.Name, Version: dep.Version, Ecosystem: dep.Ecosystem, Server: dep.Path, File: dep.File})
+	}
+	return pkgs, unknown
+}
+
 // Packages refuses incomplete inventories before any advisory traffic starts.
 func Packages(inv *models.DependencyInventory) ([]cve.Package, error) {
 	pkgs := []cve.Package{}

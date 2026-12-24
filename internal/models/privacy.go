@@ -42,12 +42,17 @@ func (r *Report) ProtectedCopy(known []string) *Report {
 		return RedactText(s)
 	}
 	out.Target = protect(r.Target)
+	out.Coverage.Notes = append([]string(nil), r.Coverage.Notes...)
+	for i := range out.Coverage.Notes {
+		out.Coverage.Notes[i] = protect(out.Coverage.Notes[i])
+	}
 	if r.Dependencies != nil {
 		inventory := *r.Dependencies
 		inventory.Input = protect(inventory.Input)
 		inventory.Packages = append([]Dependency{}, inventory.Packages...)
 		for i := range inventory.Packages {
 			dep := &inventory.Packages[i]
+			dep.File = protect(dep.File)
 			dep.Path, dep.Name, dep.Version = protect(dep.Path), protect(dep.Name), protect(dep.Version)
 		}
 		out.Dependencies = &inventory

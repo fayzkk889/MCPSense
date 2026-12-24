@@ -1,15 +1,21 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/fayzkk889/MCPSense/internal/nodebridge"
 )
 
 // SupportedExtensions lists the source file extensions that mcpsense analyzes.
-var SupportedExtensions = []string{".go", ".py", ".ts", ".js"}
+var SupportedExtensions = []string{".go", ".py", ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts", ".tsx", ".jsx"}
+
+// ErrTooLarge is a file over the size limit.
+var ErrTooLarge = errors.New("exceeds the file limit")
 
 const MaxInputBytes = 4 << 20
 const MaxScanBytes = 64 << 20
@@ -29,7 +35,7 @@ func ReadBounded(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("scan input must be a regular non-symlink file")
+		return nil, fmt.Errorf("%s is a link or a special file, and MCPSense reads ordinary files only", path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -41,49 +47,151 @@ func ReadBounded(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("input exceeds %d byte file limit", limit)
+		return nil, fmt.Errorf("%s %w of %d MB", path, ErrTooLarge, limit>>20)
 	}
 	return b, nil
 }
 
-// DiscoverSourceFiles walks the given directory and returns all source files
-// with supported extensions mapped to their contents.
-func DiscoverSourceFiles(root string) (map[string]string, error) {
-	files := make(map[string]string)
-	total := 0
+// Discovery is what a walk through a folder found.
+type Discovery struct {
+	Files  map[string]string // path to contents
+	Large  []string          // over the size limit
+	Closed []string          // links to somewhere else, or not readable
+	Built  []string          // dist, build and bin folders with code in them
+}
 
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+func isSource(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	for _, supported := range SupportedExtensions {
+		if ext == supported {
+			return true
 		}
-		if info.IsDir() {
-			// Skip common vendor/dependency directories.
-			base := info.Name()
-			if SkipDirectory(base) && path != root {
+	}
+	return false
+}
+
+// DiscoverSourceFiles walks the given directory and returns all source files
+// with supported extensions. One file that cannot be read does not stop the
+// others from being checked; the caller must say which ones were not. Folders
+// with built files are left out if what they are built from is there too,
+// unless built is set.
+func DiscoverSourceFiles(root string, built bool) (*Discovery, error) {
+	found := &Discovery{Files: map[string]string{}}
+	total := 0
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			if path == root {
+				return err
+			}
+			found.Closed = append(found.Closed, path)
+			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-
-		ext := strings.ToLower(filepath.Ext(path))
-		for _, supported := range SupportedExtensions {
-			if ext == supported {
-				content, readErr := ReadInput(path)
-				if readErr != nil {
-					return readErr
-				}
-				files[path] = string(content)
-				total += len(content)
-				if total > MaxScanBytes || len(files) > 10000 {
-					return fmt.Errorf("source scan budget exceeded")
-				}
-				break
+		if d.IsDir() {
+			name := d.Name()
+			if path == root || !SkipDirectory(name) {
+				return nil
 			}
+			if name == "dist" || name == "build" || name == "bin" {
+				if built || name == "bin" || !hasOriginal(filepath.Dir(path)) {
+					return nil
+				}
+				if hasSource(path) {
+					found.Built = append(found.Built, path)
+				}
+			}
+			return filepath.SkipDir
+		}
+		if !isSource(path) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			if !linksInside(root, path) { // what it links to is read by its own name
+				found.Closed = append(found.Closed, path)
+			}
+			return nil
+		}
+		content, err := ReadInput(path)
+		switch {
+		case errors.Is(err, ErrTooLarge):
+			found.Large = append(found.Large, path)
+			return nil
+		case err != nil:
+			found.Closed = append(found.Closed, path)
+			return nil
+		}
+		found.Files[path] = string(content)
+		total += len(content)
+		if total > MaxScanBytes || len(found.Files) > 10000 {
+			return fmt.Errorf("this folder has too much code for one scan (the limit is 64 MB or 10,000 files); scan its subfolders one at a time")
 		}
 		return nil
 	})
+	return found, err
+}
 
-	return files, err
+// hasSource looks for code in a folder, without looking for long.
+// hasOriginal reports that a folder holds the code its dist or build folder is
+// made from. A published package often has only the built files, and those run.
+func hasOriginal(dir string) bool {
+	for _, name := range []string{"src", "source", "lib", "app", "server", "packages"} {
+		if hasSource(filepath.Join(dir, name)) {
+			return true
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if ext := filepath.Ext(name); !entry.IsDir() && (ext == ".ts" || ext == ".tsx" || ext == ".mts" || ext == ".py" || ext == ".go") && !strings.HasSuffix(name, ".d.ts") && !strings.Contains(name, ".config.") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSource(root string) bool {
+	found, left := false, 2000
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if left--; err != nil || left < 0 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() && d.Name() == "node_modules" {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && isSource(path) && !strings.HasSuffix(path, ".d.ts") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// LinksInside reports a link to a file in the same folder tree, such as
+// CLAUDE.md pointing at AGENTS.md.
+func LinksInside(root, path string) bool { return linksInside(root, path) }
+
+func linksInside(root, path string) bool {
+	to, err := nodebridge.RealPath(path)
+	if err != nil {
+		return false
+	}
+	base, err := nodebridge.RealPath(root)
+	if err != nil {
+		return false
+	}
+	to, base = nodebridge.ToSlash(to), strings.TrimSuffix(nodebridge.ToSlash(base), "/")+"/"
+	if !strings.HasPrefix(to, base) {
+		return false
+	}
+	for _, part := range strings.Split(to[len(base):], "/") {
+		if SkipDirectory(part) {
+			return false
+		}
+	}
+	return true
 }
 
 // FindManifestFiles looks for MCP manifest/config files in the given directory.

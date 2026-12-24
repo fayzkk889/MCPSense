@@ -129,7 +129,7 @@ On Linux/macOS, `sh install.sh` installs the latest published release into `~/.l
 
 | Selection | Behavior |
 | --- | --- |
-| Auto directory | Reads supported source, recognized MCP JSON/configs, and skill files together |
+| Auto directory | Reads supported source, recognized MCP JSON/configs, skill files and npm lockfiles together |
 | `--mode static` | Source analysis plus recognized manifests/configs; no skill traversal |
 | `--mode manifest` | Reads one MCP manifest |
 | `--mode config` | Reads `mcpServers` or `servers` configuration entries |
@@ -139,7 +139,7 @@ On Linux/macOS, `sh install.sh` installs the latest published release into `~/.l
 
 A directory scan does not start configured MCP commands or contact configured server URLs. Advisory lookups are a separate network operation enabled by default for recognized package references. Use `--offline` for no scanner networking; it also prohibits all live scans and local server execution. `--no-cve` disables advisory lookups only.
 
-Multiple configs with distinct server names are included. Ambiguous duplicate names or multiple manifests require separate explicit scans; they fail instead of silently omitting a component. Unreadable/malformed discovered inputs and exceeded limits fail the scan. Dependency/build directories are excluded. Supported source extensions are `.go`, `.py`, `.ts`, and `.js`; this is not complete language or dependency coverage.
+All configs in the folder are included, also when two of them use the same server name. A folder with two MCP manifests fails and names both, so that you can scan each one. A broken MCP configuration fails the scan. Any other file that could not be read, such as a bundle over 4 MiB or a link to another place, does not stop the scan: the report lists it under "What this scan left out", and JSON output has the same list in `coverage.notes`. `node_modules` and `vendor` are excluded. So are `dist` and `build` when the source they were built from is in the folder too; the report says when they were left out. Values are followed between the files of one scan. Supported source extensions are `.go`, `.py`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx`; this is not complete language or dependency coverage.
 
 Input files must be regular non-symlink files, at most 4 MiB. Source, skill, and config discovery each have a 64 MiB phase budget and a 10,000-input cap. These checks are not filesystem isolation against concurrent local path replacement.
 
@@ -156,7 +156,7 @@ mcpsense scan ./package-lock.json --offline --format json --no-baseline
 mcpsense scan ./saved-lock.json --mode dependencies --no-baseline
 ```
 
-Directory scans do not automatically read lockfiles or send their package names. Selecting a dependency inventory explicitly enables OSV queries for recognized names and exact versions unless `--offline` or `--no-cve` is set. Public-registry tarball identities are supported, including aliases with an explicit actual package name. Git, local/workspace links, private registries, missing source metadata and unsupported versions remain unresolved. Online advisory checks fail before querying an incomplete inventory; use offline JSON inspection to see `dependencies.packages[].unresolved`. No packages are installed and no lifecycle scripts run.
+A directory scan reads the `package-lock.json` and `npm-shrinkwrap.json` files it finds outside `node_modules` and sends the names and exact versions of their public npm packages to [OSV.dev](https://osv.dev), unless `--offline` or `--no-cve` is set. Whatever it could not look up, such as private packages, other lockfiles or an unreachable database, is listed under "What this scan left out" and does not fail the scan. The stricter rules below apply to a lockfile you select yourself. Public-registry tarball identities are supported, including aliases with an explicit actual package name. Git, local/workspace links, private registries, missing source metadata and unsupported versions remain unresolved. Online advisory checks fail before querying an incomplete inventory; use offline JSON inspection to see `dependencies.packages[].unresolved`. No packages are installed and no lifecycle scripts run.
 
 The JSON and SARIF inventory records the input SHA-256, package locations and declared versions. Missing required package references are unresolved; nested and hoisted resolution is checked, while optional omissions and peer installation remain environment-dependent. It describes the selected file, including nested/development/optional entries; it does not attest the installed tree, environment-specific omissions or running code. A `package.json` version range is not an installed version. Other ecosystems, SBOM formats, other lockfiles and effective server security settings remain outside this inventory's scope.
 

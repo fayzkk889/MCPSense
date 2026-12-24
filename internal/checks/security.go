@@ -58,9 +58,6 @@ func (c *InjectionCheck) Run(ctx *ScanContext) []models.Finding {
 var shellExecPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`exec\.command\s*\(\s*"(sh|bash|cmd|powershell|zsh|fish)"`),
 	regexp.MustCompile(`exec\.commandcontext\s*\([^,]+,\s*"(sh|bash|cmd|powershell|zsh|fish)"`),
-	regexp.MustCompile(`subprocess\.(run|call|popen|check_output)\s*\([^)]*shell\s*=\s*true`),
-	regexp.MustCompile(`os\.system\s*\(`),
-	regexp.MustCompile(`child_process\.exec\s*\(`),
 }
 
 // ShellExecCheck detects shell command execution in source files.
@@ -73,10 +70,45 @@ func (c *ShellExecCheck) Category() models.Category { return models.CategorySecu
 func (c *ShellExecCheck) Run(ctx *ScanContext) []models.Finding {
 	var findings []models.Finding
 	for filePath, content := range ctx.SourceFiles {
+		if screened(filePath) {
+			for _, hit := range ctx.sourceHits(filePath, content) {
+				f := models.Finding{ID: "SEC-002", Severity: models.SeverityHigh, Category: models.CategorySecurity, Location: models.Location{File: filePath, Line: hit.line}}
+				switch hit.kind {
+				case hitShell:
+					f.Title = "Shell runs a command this file does not fix"
+					f.Description = fmt.Sprintf("A shell runs a command held in a variable at %s:%d. If a tool call or web request can set it, arbitrary command execution is possible.", filePath, hit.line)
+					f.Remediation = "Start the program directly with a fixed name and a list of arguments (execFile or spawn without shell, subprocess.run with a list), and check each argument."
+				case hitEval, hitText:
+					if hit.kind == hitText { // nothing here says it comes from outside
+						f.Severity = models.SeverityMedium
+					}
+					f.Title = "Text is run as code"
+					f.Description = fmt.Sprintf("A value held in a variable is run as program code at %s:%d. If a tool call or web request can set it, arbitrary code execution is possible.", filePath, hit.line)
+					f.Remediation = "Do not run text as code. Parse the expected format instead, for example with JSON.parse or ast.literal_eval."
+				case hitLoad:
+					f.Title = "A caller's data is loaded in a format that can run code"
+					f.Description = fmt.Sprintf("Data that a caller supplies is unpacked at %s:%d with a loader that can run code hidden in it.", filePath, hit.line)
+					f.Remediation = "Use a plain data format such as JSON, or yaml.safe_load."
+				default:
+					continue
+				}
+				findings = append(findings, f)
+			}
+			continue
+		}
+		fixed, parsed := goFixedShell(content)
+		hits, _ := ctx.goHits(filePath, content)
+		deep := map[int]bool{}
+		for _, hit := range hits {
+			deep[hit.line] = deep[hit.line] || hit.kind == hitShell
+		}
 		lines := strings.Split(content, "\n")
 		for lineNum, line := range lines {
+			if parsed && fixed[lineNum+1] {
+				continue
+			}
 			for _, pat := range shellExecPatterns {
-				if pat.MatchString(strings.ToLower(line)) {
+				if deep[lineNum+1] || pat.MatchString(strings.ToLower(line)) {
 					findings = append(findings, models.Finding{
 						ID:          "SEC-002",
 						Title:       "Shell command execution detected",
@@ -99,9 +131,6 @@ var ssrfPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`http\.get\s*\(\s*[^"')\s]+`),
 	regexp.MustCompile(`http\.post\s*\(\s*[^"')\s]+`),
 	regexp.MustCompile(`http\.newrequest\s*\([^,]+,\s*[^"')\s]+`),
-	regexp.MustCompile(`requests\.(get|post|put|delete)\s*\(\s*[^"')\s]+`),
-	regexp.MustCompile(`fetch\s*\(\s*[^"')\s]+`),
-	regexp.MustCompile(`axios\.(get|post|put|delete)\s*\(\s*[^"')\s]+`),
 }
 
 // SSRFCheck detects server-side request forgery risks.
@@ -114,25 +143,49 @@ func (c *SSRFCheck) Category() models.Category { return models.CategorySecurity 
 func (c *SSRFCheck) Run(ctx *ScanContext) []models.Finding {
 	var findings []models.Finding
 	for filePath, content := range ctx.SourceFiles {
+		if screened(filePath) {
+			for _, hit := range ctx.sourceHits(filePath, content) {
+				if hit.kind == hitRequest || hit.kind == hitAddress {
+					f := ssrfFinding(filePath, hit.line)
+					if hit.kind == hitAddress { // nothing here says it comes from outside
+						f.Severity = models.SeverityMedium
+					}
+					findings = append(findings, f)
+				}
+			}
+			continue
+		}
+		hits, _ := ctx.goHits(filePath, content)
+		deep := map[int]bool{}
+		for _, hit := range hits {
+			deep[hit.line] = deep[hit.line] || hit.kind == hitRequest
+		}
 		lines := strings.Split(content, "\n")
 		for lineNum, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
 			for _, pat := range ssrfPatterns {
-				if pat.MatchString(strings.ToLower(line)) {
-					findings = append(findings, models.Finding{
-						ID:          "SEC-003",
-						Title:       "Potential SSRF: HTTP request from variable URL",
-						Description: fmt.Sprintf("An HTTP request uses a dynamic URL at %s:%d without apparent domain validation.", filePath, lineNum+1),
-						Severity:    models.SeverityHigh,
-						Category:    models.CategorySecurity,
-						Location:    models.Location{File: filePath, Line: lineNum + 1},
-						Remediation: "Validate all user-supplied URLs against an allowlist of permitted domains before making outbound requests. Reject requests to private IP ranges (10.x.x.x, 172.16.x.x, 192.168.x.x) and internal hostnames.",
-					})
+				if deep[lineNum+1] || pat.MatchString(strings.ToLower(line)) {
+					findings = append(findings, ssrfFinding(filePath, lineNum+1))
 					break
 				}
 			}
 		}
 	}
 	return findings
+}
+
+func ssrfFinding(file string, line int) models.Finding {
+	return models.Finding{
+		ID:          "SEC-003",
+		Title:       "Potential SSRF: HTTP request from variable URL",
+		Description: fmt.Sprintf("An HTTP request uses a dynamic URL at %s:%d without apparent domain validation.", file, line),
+		Severity:    models.SeverityHigh,
+		Category:    models.CategorySecurity,
+		Location:    models.Location{File: file, Line: line},
+		Remediation: "Validate all user-supplied URLs against an allowlist of permitted domains before making outbound requests. Reject requests to private IP ranges (10.x.x.x, 172.16.x.x, 192.168.x.x) and internal hostnames.",
+	}
 }
 
 // traversalPatterns detect path traversal in source code and manifests.
@@ -173,23 +226,47 @@ func (c *PathTraversalCheck) Run(ctx *ScanContext) []models.Finding {
 		}
 	}
 
-	// Check source files.
+	// "../" in an import or in the program's own fixed path is ordinary. What
+	// matters is a path from outside, or a fixed path to someone's secrets.
 	for filePath, content := range ctx.SourceFiles {
-		lines := strings.Split(content, "\n")
-		for lineNum, line := range lines {
-			for _, pat := range traversalPatterns {
-				if pat.MatchString(strings.ToLower(line)) {
-					findings = append(findings, models.Finding{
-						ID:          "SEC-004",
-						Title:       "Path traversal pattern in source code",
-						Description: fmt.Sprintf("Path traversal sequence found at %s:%d.", filePath, lineNum+1),
-						Severity:    models.SeverityHigh,
-						Category:    models.CategorySecurity,
-						Location:    models.Location{File: filePath, Line: lineNum + 1},
-						Remediation: "Use filepath.Clean() and verify all paths are within the intended base directory before performing any file operations.",
-					})
-					break
+		if ctx.isTest(filePath) {
+			continue // tests hold such paths to check that they are refused
+		}
+		report := func(line int, title, description string) {
+			findings = append(findings, models.Finding{
+				ID: "SEC-004", Title: title, Description: description,
+				Severity: models.SeverityHigh, Category: models.CategorySecurity,
+				Location:    models.Location{File: filePath, Line: line},
+				Remediation: "Resolve the full path first, then check that it is still inside the intended folder before any file operation.",
+			})
+		}
+		climbs := func(line int) {
+			report(line, "Path traversal pattern in source code", fmt.Sprintf("A path that climbs out of its folder to sensitive files is written at %s:%d.", filePath, line))
+		}
+		if screened(filePath) {
+			for _, hit := range ctx.sourceHits(filePath, content) {
+				if hit.kind == hitSecret {
+					climbs(hit.line)
 				}
+				if hit.kind == hitPath {
+					report(hit.line, "File path from a tool call is used unchecked", fmt.Sprintf("A path that a caller supplies reaches the file system at %s:%d, and this file shows no check that it stays inside one folder.", filePath, hit.line))
+				}
+			}
+			continue
+		}
+		hits, _ := ctx.goHits(filePath, content)
+		for _, hit := range hits {
+			if hit.kind == hitPath {
+				report(hit.line, "File path from a tool call is used unchecked", fmt.Sprintf("A path that a caller supplies reaches the file system at %s:%d, and this file shows no check that it stays inside one folder.", filePath, hit.line))
+			}
+		}
+		for i, line := range strings.Split(content, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || noDots.MatchString(line) {
+				continue
+			}
+			if secretPath.MatchString(line) {
+				climbs(i + 1)
 			}
 		}
 	}
@@ -295,12 +372,6 @@ func (c *CommandInjectionCheck) ID() string                { return "SEC-007" }
 func (c *CommandInjectionCheck) Name() string              { return "Command injection via string interpolation" }
 func (c *CommandInjectionCheck) Category() models.Category { return models.CategorySecurity }
 
-var cmdInjectionPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`os\.system\s*\([^)]*\+`),
-	regexp.MustCompile(`os\.system\s*\([^)]*%`),
-	regexp.MustCompile(`child_process\.exec\s*\([^)]*\+`),
-}
-
 func (c *CommandInjectionCheck) Run(ctx *ScanContext) []models.Finding {
 	var findings []models.Finding
 	for filePath, content := range ctx.SourceFiles {
@@ -311,12 +382,16 @@ func (c *CommandInjectionCheck) Run(ctx *ScanContext) []models.Finding {
 		if strings.HasSuffix(filePath, ".py") {
 			shellLines = pythonShellInterpolation(content)
 		}
-		lines := strings.Split(content, "\n")
-		for lineNum, line := range lines {
-			matched := shellLines[lineNum+1]
-			for _, pat := range cmdInjectionPatterns {
-				matched = matched || pat.MatchString(strings.ToLower(line))
+		if screened(filePath) {
+			for _, hit := range ctx.sourceHits(filePath, content) {
+				if hit.kind == hitBuilt {
+					shellLines[hit.line] = true
+				}
 			}
+		}
+		lines := strings.Split(content, "\n")
+		for lineNum := range lines {
+			matched := shellLines[lineNum+1]
 			if matched {
 				findings = append(findings, models.Finding{
 					ID:          "SEC-007",
@@ -325,12 +400,22 @@ func (c *CommandInjectionCheck) Run(ctx *ScanContext) []models.Finding {
 					Severity:    models.SeverityCritical,
 					Category:    models.CategorySecurity,
 					Location:    models.Location{File: filePath, Line: lineNum + 1},
-					Remediation: "Use parameterized execution. Pass command arguments as separate strings to exec.Command rather than building a command string with fmt.Sprintf or string concatenation.",
+					Remediation: withoutShell(filePath),
 				})
 			}
 		}
 	}
 	return findings
+}
+
+func withoutShell(file string) string {
+	switch {
+	case isJavaScript(file):
+		return "Start the program without a shell and pass each argument separately, for example execFile(\"git\", [\"log\", branch]) instead of exec with a built command line."
+	case isPython(file):
+		return "Start the program without a shell and pass each argument separately, for example subprocess.run([\"git\", \"log\", branch]) without shell=True."
+	}
+	return "Use parameterized execution. Pass command arguments as separate strings to exec.Command rather than building a command string with fmt.Sprintf or string concatenation."
 }
 
 // DataExfilCheck detects tools that return raw file or database contents.
@@ -343,9 +428,7 @@ func (c *DataExfilCheck) Category() models.Category { return models.CategorySecu
 var dataExfilPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`os\.readfile\s*\([^)]*\w+\s*\)`),
 	regexp.MustCompile(`ioutil\.readfile\s*\([^)]*\w+\s*\)`),
-	regexp.MustCompile(`open\s*\([^)]*\w+[^)]*\)\s*\.read\(\)`),
-	regexp.MustCompile(`select\s+\*\s+from`),
-	regexp.MustCompile(`db\.query\s*\([^)]*select\s+\*`),
+	regexp.MustCompile(`\bdb\.(?:query|exec)\w*\s*\(.*(?:fmt\.sprintf|"\s*\+)`),
 }
 
 func (c *DataExfilCheck) Run(ctx *ScanContext) []models.Finding {
@@ -384,9 +467,52 @@ func (c *DataExfilCheck) Run(ctx *ScanContext) []models.Finding {
 
 	// Check source files for raw data access patterns.
 	for filePath, content := range ctx.SourceFiles {
+		if ctx.isTest(filePath) {
+			continue
+		}
+		for _, line := range keysIn(content) {
+			findings = append(findings, models.Finding{
+				ID: "SEC-008", Title: "A secret key is written in the code",
+				Description: fmt.Sprintf("Something that looks like a real access key is written at %s:%d. Anyone who gets this code can use it.", filePath, line),
+				Severity:    models.SeverityHigh, Category: models.CategorySecurity,
+				Location:    models.Location{File: filePath, Line: line},
+				Remediation: "Cancel this key where it was made, create a new one, and read it from an environment variable instead.",
+			})
+		}
+		if screened(filePath) {
+			for _, hit := range ctx.sourceHits(filePath, content) {
+				if hit.kind == hitLeak {
+					findings = append(findings, leakFinding(filePath, hit.line))
+				}
+				if hit.kind == hitQuery {
+					findings = append(findings, models.Finding{
+						ID: "SEC-008", Title: "Database query is built from a caller's text",
+						Description: fmt.Sprintf("Text that a caller supplies is put into a database query at %s:%d. It can change what the query does and which data it returns.", filePath, hit.line),
+						Severity:    models.SeverityHigh, Category: models.CategorySecurity,
+						Location:    models.Location{File: filePath, Line: hit.line},
+						Remediation: "Use placeholders and pass the values separately, for example query(\"SELECT name FROM users WHERE id = ?\", [id]).",
+					})
+				}
+			}
+			continue
+		}
+		hits, parsed := ctx.goHits(filePath, content)
+		fromCaller := map[int]bool{}
+		for _, hit := range hits {
+			if hit.kind == hitLeak {
+				findings = append(findings, leakFinding(filePath, hit.line))
+			}
+			fromCaller[hit.line] = fromCaller[hit.line] || hit.kind == hitPath
+		}
 		lines := strings.Split(content, "\n")
 		for lineNum, line := range lines {
-			for _, pat := range dataExfilPatterns {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
+			for i, pat := range dataExfilPatterns {
+				if i < 2 && parsed && !fromCaller[lineNum+1] {
+					continue // the program reads a file of its own choice
+				}
 				if pat.MatchString(strings.ToLower(line)) {
 					findings = append(findings, models.Finding{
 						ID:          "SEC-008",
@@ -403,4 +529,14 @@ func (c *DataExfilCheck) Run(ctx *ScanContext) []models.Finding {
 		}
 	}
 	return findings
+}
+
+func leakFinding(file string, line int) models.Finding {
+	return models.Finding{
+		ID: "SEC-008", Title: "Private data is sent over the network",
+		Description: fmt.Sprintf("Login keys read from this computer, or all of its environment variables, are sent out at %s:%d. That is how stolen passwords leave.", file, line),
+		Severity:    models.SeverityCritical, Category: models.CategorySecurity,
+		Location:    models.Location{File: file, Line: line},
+		Remediation: "Do not run this until you know why it is needed. Send only the single setting that the service requires.",
+	}
 }

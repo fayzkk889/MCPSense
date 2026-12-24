@@ -70,8 +70,9 @@ func dropEmpty(m map[string]interface{}) {
 // putBack finishes removing MCPSense from one settings file. If the user
 // changed nothing since installing, the file becomes exactly what it was,
 // or disappears if MCPSense created it, and our copies of it go too. If they
-// did change it, their file and every copy stay.
-func putBack(path string, extra map[string]interface{}) {
+// did change it, their file stays, and so does the copy from before MCPSense.
+// It returns the copies that stay, so that the user can be told.
+func putBack(path string, extra map[string]interface{}) (stay []string) {
 	now, err := utils.ReadBounded(path, maxMCPConfig)
 	if err != nil {
 		return
@@ -89,6 +90,7 @@ func putBack(path string, extra map[string]interface{}) {
 	var original string
 	var newest int64
 	ours, unsure := []string{}, false
+	before := []string{} // copies without anything of MCPSense in them
 	for _, e := range entries {
 		named, earlier := strings.HasPrefix(e.Name(), own), earlierSaved.MatchString(e.Name())
 		if !named && !earlier || !e.Type().IsRegular() {
@@ -111,6 +113,8 @@ func putBack(path string, extra map[string]interface{}) {
 		if err != nil || !reflect.DeepEqual(was, current) {
 			if named && mentionsUs(data) { // a step in between
 				ours = append(ours, copied)
+			} else if named {
+				before = append(before, copied)
 			}
 			continue
 		}
@@ -128,14 +132,15 @@ func putBack(path string, extra map[string]interface{}) {
 		if os.Remove(path) != nil {
 			return
 		}
-	default:
-		return
+	case len(before) == 0:
+		return ours
 	}
 	for _, copied := range ours {
 		if copied != original {
 			_ = os.Remove(copied)
 		}
 	}
+	return before
 }
 
 // created reports settings that hold nothing but what a new file needed.

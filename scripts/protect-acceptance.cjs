@@ -13,11 +13,12 @@ const env = {...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(h
 for (const k of ['CODEX_HOME', 'COPILOT_HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PROJECT_DIR']) delete env[k];
 const secret = 'zz81' + 'Kq7'.repeat(8);
 const files = {
-  settings: path.join(home, '.claude', 'settings.json'), claude: path.join(home, '.claude.json'), cursor: path.join(home, '.cursor', 'mcp.json'),
+  settings: path.join(home, '.claude', 'settings.json'), claude: path.join(home, '.claude.json'), cursor: path.join(home, '.cursor', 'mcp.json'), desktop: path.join(...process.platform === 'win32' ? [env.APPDATA] : process.platform === 'darwin' ? [home, 'Library', 'Application Support'] : [env.XDG_CONFIG_HOME], 'Claude', 'claude_desktop_config.json'),
 };
 const originals = {
   settings: {model: 'opus', hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command', command: 'echo mine'}]}]}},
   claude: {theme: 'dark', mcpServers: {notes: {command: 'notes-server', args: ['--x']}}},
+  desktop: {mcpServers: {calendar: {command: 'calendar-server', args: ['b']}}},
   cursor: {mcpServers: {files: {command: 'files-server', args: ['a']}, web: {url: 'https://mcp.example/mcp'}}},
 };
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -48,6 +49,10 @@ async function main() {
   const installed = run('install');
   assert.equal(installed.status, 0, installed.stdout + installed.stderr);
   assert.match(installed.stdout, /Claude Code\s+connected, protected/); assert.match(installed.stdout, /Cursor\s+connected, protected \(commands/);
+  // Everything is listed at once, before any app has started a server.
+  const fresh = run('status').stdout;
+  for (const name of ['claude-code/notes', 'cursor/files']) assert.match(fresh, new RegExp(name + ' +ready'), fresh);
+  assert.match(fresh, /Claude Desktop: +protected \(1 MCP server\)/, fresh); assert.doesNotMatch(fresh, /Not protected/);
   const settings = json(files.settings);
   assert.deepEqual(settings.hooks.PreToolUse[0], originals.settings.hooks.PreToolUse[0], 'the user hook must stay first and unchanged');
   assert.equal(settings.model, 'opus');
@@ -146,6 +151,25 @@ async function main() {
   assert.equal(fs.readFileSync(path.join(own, 'settings.json'), 'utf8'), plain);
   assert.deepEqual(fs.readdirSync(own).filter(f => f.includes('mcpsense')), []);
   ok('uninstall restores every app');
+
+  // The user changed a setting in between: it stays, with one copy from before.
+  assert.equal(run('install').status, 0);
+  fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({...json(path.join(own, 'settings.json')), theme: 'Light'}));
+  assert.equal(run('install').status, 0);
+  const third = run('uninstall'), copies = fs.readdirSync(own).filter(f => f.includes('mcpsense'));
+  assert.equal(json(path.join(own, 'settings.json')).theme, 'Light');
+  assert.equal(copies.length, 1, copies.join()); assert.equal(fs.readFileSync(path.join(own, copies[0]), 'utf8'), plain);
+  assert.ok(third.stdout.includes(copies[0]), third.stdout);
+  ok('a setting changed after installing stays, and the one copy that is kept is named');
+
+  // Records that cannot be saved are reported and do not stop harmless work.
+  fs.writeFileSync(path.join(tmp, 'a file'), '');
+  const stuck = spawnSync(process.execPath, [cli, 'status'], {cwd: project, env: {...env, MCPSENSE_GUARD_HOME: path.join(tmp, 'a file', 'state')}, encoding: 'utf8', windowsHide: true});
+  assert.match(stuck.stdout, /PROBLEM: MCPSense cannot save its records/, stuck.stdout + stuck.stderr);
+  const deep = path.join(tmp, 'new', 'deeper', 'state'); // with this system's own separators
+  const saved = spawnSync(process.execPath, [cli, 'status'], {cwd: project, env: {...env, MCPSENSE_GUARD_HOME: deep}, encoding: 'utf8', windowsHide: true});
+  assert.doesNotMatch(saved.stdout, /PROBLEM/, saved.stdout + saved.stderr);
+  ok('a folder that cannot be written is reported');
   console.log(`PASS: automatic protection on ${process.platform}/${process.arch}, Node ${process.version}`);
 }
 main().then(() => fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 10, retryDelay: 200}), error => { console.error(error); console.error('Kept for inspection: ' + tmp); process.exit(1); });

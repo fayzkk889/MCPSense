@@ -32,7 +32,15 @@ func (c *DependencyCVECheck) Run(ctx *ScanContext) []models.Finding {
 		pkgs = extractPackages(ctx.ClientConfig)
 	}
 	ctx.AdvisoryScope = "recognized_launch_packages_osv_plus_vendor_snapshot_" + vendorAdvisoryDate
-	if ctx.Dependencies != nil {
+	optional := []cve.Package{} // from lockfiles nobody chose, so a failure is said and not fatal
+	if ctx.Dependencies != nil && ctx.Discovered {
+		found, unknown := inventory.Known(ctx.Dependencies)
+		optional = found
+		ctx.AdvisoryScope = "npm_lockfiles_in_folder_and_recognized_launch_packages_osv_plus_vendor_snapshot_" + vendorAdvisoryDate
+		if unknown > 0 {
+			ctx.Notes = append(ctx.Notes, fmt.Sprintf("%d packages in the lockfile come from somewhere other than the public npm registry, so they were not checked for known vulnerabilities.", unknown))
+		}
+	} else if ctx.Dependencies != nil {
 		declared, err := inventory.Packages(ctx.Dependencies)
 		if err != nil {
 			ctx.AdvisoryState = "failed"
@@ -42,7 +50,7 @@ func (c *DependencyCVECheck) Run(ctx *ScanContext) []models.Finding {
 		pkgs = append(pkgs, declared...)
 		ctx.AdvisoryScope = "explicit_npm_lock_and_recognized_launch_packages_osv_plus_vendor_snapshot_" + vendorAdvisoryDate
 	}
-	if len(pkgs) == 0 {
+	if len(pkgs)+len(optional) == 0 {
 		ctx.AdvisoryState = "not_applicable"
 		return nil
 	}
@@ -53,13 +61,29 @@ func (c *DependencyCVECheck) Run(ctx *ScanContext) []models.Finding {
 	if parent == nil {
 		parent = context.Background()
 	}
-	results, ok := client.CheckAllContext(parent, pkgs)
+	results, ok := []cve.Result{}, true
+	if len(pkgs) > 0 {
+		results, ok = client.CheckAllContext(parent, pkgs)
+	}
+	if ok && len(optional) > 0 {
+		more, done := client.CheckAllContext(parent, optional)
+		if parent.Err() != nil {
+			ok = false
+		} else if done {
+			results, pkgs = append(results, more...), append(pkgs, optional...)
+		} else {
+			ctx.AdvisoryState = "partial"
+			ctx.Notes = append(ctx.Notes, "The packages in your lockfile were NOT checked: the vulnerability database could not be reached, or there are too many packages. Try again, or scan the lockfile directly.")
+		}
+	}
 	if !ok {
 		ctx.AdvisoryState = "failed"
 		ctx.Errors = append(ctx.Errors, fmt.Errorf("advisory coverage incomplete: lookup failed, data stale, cancellation or scan limits exceeded; retry, reduce scope or explicitly use --no-cve"))
 		return nil
 	}
-	ctx.AdvisoryState = "completed"
+	if ctx.AdvisoryState != "partial" {
+		ctx.AdvisoryState = "completed"
+	}
 	results = mergeAdvisoryResults(results, reviewedVendorResults(pkgs))
 	count := 0
 	for _, res := range results {

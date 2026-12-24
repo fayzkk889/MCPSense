@@ -89,6 +89,20 @@ nav a:hover, nav a[aria-current] { text-decoration: underline; text-decoration-t
 .verdict-allowed { background: var(--wash); }
 .js .case.is-new .verdict { animation: catch .45s var(--land); }
 
+.verdict-found { background: var(--ink); color: var(--paper); }
+.case .said { overflow-wrap: anywhere; }
+
+/* what it covers */
+#product .section-head { grid-template-columns: 9fr 3fr; }
+.cover-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4rem var(--gap); }
+.cover-grid h3 { font-size: clamp(1.6rem, 2.7vw, 2.2rem); font-stretch: 112%; font-weight: 720; letter-spacing: -.03em; line-height: 1.1; }
+.cover-grid h3 + p { margin-top: .75rem; min-height: 4.7em; max-width: 30em; }
+.covers { margin-top: 1.5rem; border-top: 2px solid var(--ink); }
+.covers div { display: grid; grid-template-columns: 11rem 1fr; gap: .25rem 1.5rem; padding-block: 1.1rem; border-bottom: 1px solid var(--line); }
+.covers dt { font-weight: 680; line-height: 1.35; }
+.covers dd { font-size: 1.05rem; line-height: 1.45; }
+.see { padding-top: 0; }
+
 /* how */
 .how { background: var(--wash); padding-block: clamp(4.5rem, 10vw, 9rem); }
 .how-grid { display: grid; grid-template-columns: 6fr 6fr; gap: 3rem var(--gap); align-items: start; }
@@ -101,6 +115,7 @@ nav a:hover, nav a[aria-current] { text-decoration: underline; text-decoration-t
 /* results */
 .numbers { background: var(--ink); color: var(--paper); padding-block: clamp(4.5rem, 10vw, 9rem); }
 .numbers :focus-visible { outline-color: var(--yellow); }
+.numbers-lead { margin-top: 1rem; font-size: 1.25rem; }
 .numbers-grid { display: grid; grid-template-columns: 8fr 4fr; gap: var(--gap); margin-top: clamp(2.5rem, 5vw, 4rem); align-items: end; }
 .dot-field { width: 100%; }
 .dot-field circle { fill: var(--yellow); }
@@ -220,8 +235,9 @@ summary { cursor: pointer; font-weight: 640; }
 .hero-mark .mark-ball { transform-box: fill-box; animation: drop 1.15s .35s both; }
 
 @media (max-width: 62rem) {
-  .section-head, .how-grid, .numbers-grid, .app-lists, .start-grid { grid-template-columns: minmax(0, 1fr); }
+  .section-head, #product .section-head, .cover-grid, .how-grid, .numbers-grid, .app-lists, .start-grid { grid-template-columns: minmax(0, 1fr); }
   .how h2 { position: static; }
+  .cover-grid h3 + p { min-height: 0; }
   .cases { grid-template-columns: minmax(0, 1fr); }
   .case-tabs { border-right: 0; border-bottom: 2px solid var(--ink); }
   .case-tabs button { padding: 1rem 1.25rem; font-size: 1.1rem; }
@@ -245,7 +261,7 @@ summary { cursor: pointer; font-weight: 640; }
   .hero-mark { width: 11rem; justify-self: start; }
   .command pre { padding: .95rem 1rem; font-size: .93rem; }
   .copy-button { padding-inline: .9rem; }
-  .verdict { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .verdict, .covers div { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
   .release-entry { grid-template-columns: minmax(0, 1fr); }
   .film-controls button { padding: .45rem .7rem; font-size: .95rem; }
 }

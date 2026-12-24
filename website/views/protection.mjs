@@ -1,7 +1,8 @@
 export function protection({command, product}) {
   return `<section id="protect"><h2>Install and use</h2>
     ${command('npx mcpsense@latest install','Copy install command')}
-    <p>Then restart your AI apps. MCPSense finds the ones you have, connects to them and keeps your existing settings and MCP servers. The same command updates it later. It needs <strong>Node.js 22 or newer</strong> and no administrator rights.</p>
+    <p>Paste it into a terminal: PowerShell on Windows, Terminal on a Mac or Linux. The first time, npm may ask “Ok to proceed?”. Type y and press Enter.</p>
+    <p>Then restart your AI apps. MCPSense finds the ones you have, connects to them and keeps your existing settings and MCP servers. The same command updates it later. It needs <a href="https://nodejs.org/en/download"><strong>Node.js 22 or newer</strong></a> and no administrator rights.</p>
     <p>After that there is nothing to do. When MCPSense stops something, your assistant is told why and carries on with the rest of the task. To see what was stopped:</p>
     ${command('npx mcpsense status','Copy status command')}
     <p>To remove it, run this before you remove the npm package. Your settings files go back exactly as they were, if you changed nothing since. If you did, your changes stay.</p>

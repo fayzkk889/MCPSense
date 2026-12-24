@@ -53,7 +53,9 @@ if(process.env.MCPSENSE_ENFORCE_PRODUCT){
  const check=(name,test)=>{if(!test)failures.push(name);};
  const record=name=>records.find(r=>r.name===name);
  for(const name of ['common-version-flag','create-offline-example','first-success','verify-real-fix'])check(name,record(name)?.exit===0);
- for(const name of ['readme-command-before-config','repeat-readme-after-init','preserve-existing-example','mistyped-option','try-unquoted-space-path','reject-engine-change','duplicate-server-configs'])check(name,record(name)?.exit===2);
+ for(const name of ['readme-command-before-config','repeat-readme-after-init','preserve-existing-example','mistyped-option','try-unquoted-space-path','reject-engine-change'])check(name,record(name)?.exit===2);
+ // Two apps often use the same server name. That must not stop the scan.
+ check('duplicate-server-configs',[0,1].includes(record('duplicate-server-configs')?.exit)&&JSON.parse(record('duplicate-server-configs').stdout).coverage.surfaces.includes('config'));
  for(const name of ['schema-description','schema-default','server-instructions','resource-description','prompt-description']){
   const r=record(name);check(name,r?.exit===1&&JSON.parse(r.stdout).findings.some(f=>f.id==='SEC-001'));
  }

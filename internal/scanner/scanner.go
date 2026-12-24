@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/fayzkk889/MCPSense/internal/checks"
 	"github.com/fayzkk889/MCPSense/internal/detection"
 	"github.com/fayzkk889/MCPSense/internal/inventory"
+	"github.com/fayzkk889/MCPSense/internal/jsonpolicy"
 	"github.com/fayzkk889/MCPSense/internal/models"
 	"github.com/fayzkk889/MCPSense/internal/nodebridge"
 	"github.com/fayzkk889/MCPSense/internal/utils"
@@ -46,7 +48,7 @@ type Options struct {
 	ServerArgs          []string // explicit argv; target is the executable path
 	Protocol            string   // auto, modern or legacy
 	AllowPrivateNetwork bool
-	DependencyFile      string // explicit opt-in; never discovered recursively
+	DependencyFile      string // read instead of the lockfiles found in the folder
 }
 
 // Scanner orchestrates the scan process.
@@ -99,6 +101,17 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 		return nil, nil, fmt.Errorf("checks and exclude cannot be combined")
 	}
 	mode := s.opts.Mode
+	if err := s.present(target, mode); err != nil {
+		return nil, nil, err
+	}
+	if (mode == ModeAuto || mode == "") && strings.EqualFold(nodebridge.Base(target), "package.json") {
+		if data, err := utils.ReadInput(target); err == nil {
+			var raw map[string]json.RawMessage
+			if json.Unmarshal([]byte(stripBOM(string(data))), &raw) == nil && raw["tools"] == nil && raw["resources"] == nil && raw["prompts"] == nil && raw["mcpServers"] == nil {
+				return nil, nil, fmt.Errorf("package.json does not say which package versions are installed. Scan its folder, or the package-lock.json next to it")
+			}
+		}
+	}
 	if mode == ModeAuto || mode == "" {
 		mode = detectMode(target)
 		if info, err := os.Stat(target); err == nil && info.IsDir() {
@@ -109,10 +122,11 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 		return nil, nil, fmt.Errorf("offline policy prohibits live network access and server execution")
 	}
 	if mode == ModeLive && !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") && !s.opts.AllowExec {
-		return nil, nil, fmt.Errorf("local server execution requires --allow-exec")
+		return nil, nil, fmt.Errorf("%q is a program or command. MCPSense starts it only if you add --allow-exec. To check its files without running anything, scan its folder instead", target)
 	}
 
 	ctx := &checks.ScanContext{
+		Root:     target,
 		Context:  s.opts.Context,
 		Patterns: s.patterns,
 	}
@@ -123,6 +137,9 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 		err = s.scanStatic(target, ctx)
 		if err == nil {
 			err = s.scanSkill(target, ctx)
+		}
+		if err == nil && s.opts.DependencyFile == "" && s.selected("CVE-001") {
+			err = s.scanPackages(target, ctx)
 		}
 	case ModeManifest:
 		err = s.scanManifest(target, ctx)
@@ -173,7 +190,9 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 	}
 	report := models.NewReport(target, string(mode), findings)
 	report.Dependencies = ctx.Dependencies
+	notes := ctx.Notes
 	report.Coverage = models.Coverage{DetectorProfile: checks.DetectorProfile(), State: "completed", Advisories: ctx.AdvisoryState, AdvisoryScope: ctx.AdvisoryScope, Surfaces: []string{}, SelectedChecks: []string{}, SkippedChecks: []string{}}
+	report.Coverage.Notes = notes
 	if report.Coverage.Advisories == "" {
 		report.Coverage.Advisories = "skipped"
 	}
@@ -199,7 +218,7 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 		for _, dep := range ctx.Dependencies.Packages {
 			// Version/content may change during remediation, but silently removing
 			// packages or changing their identity is not equivalent coverage.
-			report.Coverage.DependencyScope = append(report.Coverage.DependencyScope, models.HashIdentity(dep.Path+"\x00"+dep.Name+"\x00"+dep.Unresolved))
+			report.Coverage.DependencyScope = append(report.Coverage.DependencyScope, models.HashIdentity(dep.File+dep.Path+"\x00"+dep.Name+"\x00"+dep.Unresolved))
 		}
 	}
 	for path := range ctx.SourceFiles {
@@ -216,21 +235,10 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 	}
 	sort.Strings(report.Coverage.Inputs)
 	if len(report.Coverage.Surfaces) == 0 {
-		return nil, nil, fmt.Errorf("no supported readable input in requested scope")
+		return nil, nil, nothingToScan(target, ctx)
 	}
 	for _, c := range s.registry.AllChecks() {
-		selected := len(s.opts.CheckIDs) == 0
-		for _, id := range s.opts.CheckIDs {
-			if id == c.ID() {
-				selected = true
-			}
-		}
-		for _, id := range s.opts.ExcludeIDs {
-			if id == c.ID() {
-				selected = false
-			}
-		}
-		if selected {
+		if s.selected(c.ID()) {
 			report.Coverage.SelectedChecks = append(report.Coverage.SelectedChecks, c.ID())
 			if c.ID() == "SEC-001" && ctx.Manifest != nil {
 				report.Coverage.MetadataFields = []string{"server.description", "server.instructions", "tools.names_titles_descriptions", "tools.inputSchema_strings_keys", "tools.outputSchema_strings_keys", "tools.annotation_titles", "resources.names_uris_descriptions", "prompts.names_descriptions_arguments"}
@@ -260,6 +268,46 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 	}
 	report = report.ProtectedCopy(protected)
 	return report, ctx, nil
+}
+
+func (s *Scanner) selected(id string) bool {
+	for _, skip := range s.opts.ExcludeIDs {
+		if skip == id {
+			return false
+		}
+	}
+	for _, only := range s.opts.CheckIDs {
+		if only == id {
+			return true
+		}
+	}
+	return len(s.opts.CheckIDs) == 0
+}
+
+// present explains a target that does not exist, instead of taking it for a
+// command to run.
+func (s *Scanner) present(target string, mode ScanMode) error {
+	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+		return nil
+	}
+	if _, err := os.Stat(target); err == nil || !os.IsNotExist(err) {
+		return nil
+	}
+	if mode == ModeLive || (mode == ModeAuto || mode == "") && strings.Contains(strings.TrimSpace(target), " ") && !strings.ContainsAny(strings.Fields(target)[0], `/\`) {
+		return nil // a command such as "node server.js"
+	}
+	if strings.TrimSpace(target) == "" {
+		return fmt.Errorf("nothing to scan: give a folder, a file or a web address, for example: mcpsense scan .")
+	}
+	return fmt.Errorf("there is no file or folder named %q here. To scan the folder you are in, run: mcpsense scan .", target)
+}
+
+func nothingToScan(target string, ctx *checks.ScanContext) error {
+	message := fmt.Sprintf("nothing in %q can be scanned. MCPSense reads JavaScript, TypeScript, Python and Go code, MCP settings and manifests, agent instructions such as CLAUDE.md, and npm lockfiles", target)
+	for _, note := range ctx.Notes {
+		message += "\n" + note
+	}
+	return errors.New(message)
 }
 
 func (s *Scanner) runChecks(ctx *checks.ScanContext) []models.Finding {
@@ -311,7 +359,7 @@ func detectMode(target string) ScanMode {
 				data = data[3:]
 			}
 			var raw map[string]json.RawMessage
-			if json.Unmarshal(data, &raw) == nil {
+			if json.Unmarshal(data, &raw) == nil || json.Unmarshal(jsonpolicy.Plain(data), &raw) == nil {
 				if _, hasServers := raw["mcpServers"]; hasServers {
 					return ModeConfig
 				}
@@ -333,6 +381,9 @@ func detectMode(target string) ScanMode {
 			return ModeStatic
 		}
 		// Check for executable: on Unix check permission bits, on Windows check extension
+		if lower := strings.ToLower(target); isSkillFile(target) || strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdc") {
+			return ModeSkill
+		}
 		isExec := false
 		if nodebridge.Windows() {
 			ext := strings.ToLower(filepath.Ext(target))

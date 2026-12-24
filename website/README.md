@@ -1,6 +1,6 @@
 # MCPSense website
 
-A static, MIT-licensed website for **mcpsense.site**. Everything on it shows one action: an order that did not come from you, caught before it runs. The mark is an M whose valley holds a ball, and the film, the homepage and the favicon use the same shape (`brand.mjs`).
+A static, MIT-licensed website for **mcpsense.site**. It shows the whole product: the scanner that checks servers, code, dependencies and skills before you trust them, and the live protection that checks actions while an agent works. Prompt injection is one of the things covered, not the whole story. The film shows a single attack. The mark is an M whose valley holds a ball, and the film, the homepage and the favicon use the same shape (`brand.mjs`).
 
 Yellow means "held, waiting for you". It is not decoration. Red appears only for a blocked action. Claims come from `docs/guard.md`, and the results are always shown with what got through. The answers in "See what it does" are copied from the released program: capture them again when they change.
 
@@ -13,6 +13,10 @@ Requires Node.js 22+ on the **maintainer's build machine**. Website visitors nee
 ```sh
 node website/build.mjs
 node --test website/test/*.test.mjs
+# Run every command shown on the site and in the docs, against this checkout
+node scripts/published-commands.cjs
+# Right before uploading: the same, against the version npm serves today
+node scripts/published-commands.cjs --published
 node website/server.mjs
 # After deployment, compare actual public responses with the built upload
 node website/verify-public.mjs
@@ -32,7 +36,7 @@ Open the printed loopback URL. The development server is not deployed. `website/
 - Blog articles are dated engineering notes. Their sources and historical limitations remain explicit.
 - A browser shows “Latest stable” only after npm **and** GitHub agree on a valid public, non-prerelease version. A mismatch is visible. An outage retains a dated snapshot rather than claiming freshness.
 - If both channels move beyond the saved snapshot, the changelog links to the newer public release and retires a superseded candidate entry. Update the detailed editorial release notes in `content.mjs` after an approved release.
-- npm and Go are independent install routes. `@latest` refers to published releases, not a source branch. The dated snapshot is 0.6.1, verified on npm and GitHub on 23 December 2026. A null candidate means no unpublished candidate is advertised.
+- npm and Go are independent install routes. `@latest` refers to published releases, not a source branch. The dated snapshot is 0.7.0, verified on npm and GitHub on 23 December 2026. A null candidate means no unpublished candidate is advertised.
 
 ## Existing Cloudflare hosting
 

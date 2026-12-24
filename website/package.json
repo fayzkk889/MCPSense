@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
+    "commands": "node ../scripts/published-commands.cjs",
     "dev": "node server.mjs"
   }
 }

@@ -43,6 +43,12 @@ func (r *Report) FinalizeEvidence() {
 	})
 }
 
+// measured leaves out the notes, which are wording and not scope.
+func (c Coverage) measured() Coverage {
+	c.Notes = nil
+	return c
+}
+
 type Verification struct {
 	State      string   `json:"state"`
 	Resolved   []string `json:"resolved"`
@@ -80,7 +86,7 @@ func VerifyReports(before, after *Report) (*Verification, error) {
 			}
 		}
 	}
-	if before.TargetHash != after.TargetHash || before.ScanMode != after.ScanMode || before.MinSeverity != after.MinSeverity || !reflect.DeepEqual(before.Coverage, after.Coverage) {
+	if before.TargetHash != after.TargetHash || before.ScanMode != after.ScanMode || before.MinSeverity != after.MinSeverity || !reflect.DeepEqual(before.Coverage.measured(), after.Coverage.measured()) {
 		return nil, fmt.Errorf("verification scope, policy or input inventory changed; findings remain unverified")
 	}
 	out := &Verification{State: "completed", Resolved: []string{}, Persistent: []string{}, New: []string{}, Limitation: "Resolved means the selected checks no longer detected this rule/component group in equivalent completed coverage. This is not proof of exploit prevention, absence of compromise, or authenticity of unsigned reports."}

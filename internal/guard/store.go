@@ -11,18 +11,30 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/fayzkk889/MCPSense/internal/nodebridge"
 )
 
 // Store keeps guard state under one directory, by default ~/.mcpsense/guard.
 // Each record is its own small file written atomically, so several guard
 // processes (one per server, several clients) never corrupt each other.
-type Store struct{ Dir string }
+type Store struct {
+	Dir string
+
+	// What could not be saved, on a full disk for example, is kept here, so
+	// that a running MCPSense does not forget what the session has read.
+	mu      sync.Mutex
+	unsaved map[string]Session
+}
 
 // DefaultStore returns the per-user store. MCPSENSE_GUARD_HOME overrides it.
 func DefaultStore() (*Store, error) {
 	if dir := Environ()["MCPSENSE_GUARD_HOME"]; dir != "" {
-		return &Store{Dir: dir}, nil
+		// The Node.js build only understands forward slashes when it splits a
+		// path, and Windows accepts them everywhere.
+		return &Store{Dir: nodebridge.ToSlash(dir)}, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -48,7 +60,7 @@ func fileName(name string) string {
 
 func (s *Store) readJSON(path string, v interface{}) (bool, error) {
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -65,7 +77,7 @@ func (s *Store) writeJSON(path string, v interface{}) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := nodebridge.MkdirAll(nodebridge.Dir(path), 0700); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%s.tmp", path, randomID(6))
@@ -77,6 +89,15 @@ func (s *Store) writeJSON(path string, v interface{}) error {
 		return err
 	}
 	return nil
+}
+
+// Writable reports why records cannot be saved, if they cannot.
+func (s *Store) Writable() error {
+	probe := s.path("check-" + randomID(4))
+	if err := s.writeJSON(probe, true); err != nil {
+		return err
+	}
+	return os.Remove(probe)
 }
 
 func randomID(n int) string {
@@ -124,7 +145,7 @@ func (s *Store) SavePins(p *ServerPins) error {
 // ListServers returns every server the guard has seen.
 func (s *Store) ListServers() ([]*ServerPins, error) {
 	entries, err := os.ReadDir(s.path("servers"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -191,7 +212,7 @@ func (s *Store) RemovePending(id string) { _ = os.Remove(s.path("pending", id+".
 
 func (s *Store) ListPending() ([]Pending, error) {
 	entries, err := os.ReadDir(s.path("pending"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -373,7 +394,18 @@ func (s *Store) UpdateSession(id string, change func(*Session)) error {
 	sess := s.LoadSession(id)
 	change(&sess)
 	sess.Updated = time.Now().UTC()
-	return s.writeJSON(s.sessionPath(id), sess)
+	err := s.writeJSON(s.sessionPath(id), sess)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		if s.unsaved == nil {
+			s.unsaved = map[string]Session{}
+		}
+		s.unsaved[id] = sess
+	} else {
+		delete(s.unsaved, id)
+	}
+	return err
 }
 
 const sessionTTL = 12 * time.Hour
@@ -382,11 +414,13 @@ const sessionTTL = 12 * time.Hour
 // once, each checked by its own process. A lock left by a crash expires.
 func (s *Store) lock(path string) func() {
 	name := path + ".lock"
-	_ = os.MkdirAll(filepath.Dir(path), 0700)
+	_ = nodebridge.MkdirAll(nodebridge.Dir(path), 0700)
 	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(15 * time.Millisecond) {
 		if f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
 			_ = f.Close()
 			return func() { _ = os.Remove(name) }
+		} else if !os.IsExist(err) && time.Since(start) > 300*time.Millisecond {
+			break // the folder cannot be written, so waiting does not help
 		}
 		if info, err := os.Stat(name); err == nil && time.Since(info.ModTime()) > 3*time.Second {
 			_ = os.Remove(name)
@@ -398,6 +432,12 @@ func (s *Store) lock(path string) func() {
 func (s *Store) sessionPath(id string) string { return s.path("sessions", fileName(id)+".json") }
 
 func (s *Store) LoadSession(id string) Session {
+	s.mu.Lock()
+	kept, ok := s.unsaved[id]
+	s.mu.Unlock()
+	if ok {
+		return kept
+	}
 	var sess Session
 	if ok, err := s.readJSON(s.sessionPath(id), &sess); err != nil || !ok || time.Since(sess.Tainted) > sessionTTL && time.Since(sess.Updated) > sessionTTL {
 		return Session{}
@@ -438,7 +478,7 @@ func (s *Store) Audit(r AuditRecord) {
 		return
 	}
 	path := s.path("audit.jsonl")
-	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+	if err := nodebridge.MkdirAll(s.Dir, 0700); err != nil {
 		return
 	}
 	if st, err := os.Stat(path); err == nil && st.Size() > maxAudit {
@@ -455,7 +495,7 @@ func (s *Store) Audit(r AuditRecord) {
 // RecentAudit returns up to n of the latest records.
 func (s *Store) RecentAudit(n int) ([]AuditRecord, error) {
 	data, err := os.ReadFile(s.path("audit.jsonl"))
-	if os.IsNotExist(err) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {

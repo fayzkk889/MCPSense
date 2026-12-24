@@ -11,7 +11,18 @@ import (
 )
 
 func goShellInterpolation(content string) map[int]bool {
-	lines := map[int]bool{}
+	formatted, _, _ := goShells(content)
+	return formatted
+}
+
+// goFixedShell lists shell calls whose command is written out in the file.
+func goFixedShell(content string) (map[int]bool, bool) {
+	_, fixed, parsed := goShells(content)
+	return fixed, parsed
+}
+
+func goShells(content string) (lines, fixed map[int]bool, parsed bool) {
+	lines, fixed = map[int]bool{}, map[int]bool{}
 	fset := token.NewFileSet()
 	file, _ := parser.ParseFile(fset, "input.go", content, parser.AllErrors)
 	var root ast.Node
@@ -22,7 +33,7 @@ func goShellInterpolation(content string) map[int]bool {
 		root = expr
 	}
 	if root == nil {
-		return lines
+		return lines, fixed, false
 	}
 	ast.Inspect(root, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
@@ -77,6 +88,14 @@ func goShellInterpolation(content string) map[int]bool {
 		if !shell {
 			return true
 		}
+		constant := true
+		for _, arg := range call.Args[index+1:] {
+			_, literal := arg.(*ast.BasicLit)
+			constant = constant && literal
+		}
+		if constant {
+			fixed[fset.Position(call.Pos()).Line] = true
+		}
 		formatted := false
 		for _, arg := range call.Args[index+1:] {
 			ast.Inspect(arg, func(n ast.Node) bool {
@@ -98,7 +117,7 @@ func goShellInterpolation(content string) map[int]bool {
 		}
 		return true
 	})
-	return lines
+	return lines, fixed, true
 }
 
 var pythonCall = regexp.MustCompile(`\bsubprocess\.(run|call|Popen|check_output|check_call)\s*\(`)

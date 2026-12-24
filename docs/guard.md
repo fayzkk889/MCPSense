@@ -7,7 +7,7 @@ mcpsense install
 
 Restart your AI apps. That is the whole setup. MCPSense connects to every AI app it finds and blocks attacks while you work. When it blocks something, the assistant is told why and carries on with the rest of the task. It asks you only when an action cannot be undone and it cannot tell whether you meant it, such as paying an account number that came from a web page.
 
-`mcpsense status` shows what was blocked. `mcpsense uninstall` puts every setting back, exactly as it was if you changed nothing since. Run it before you remove the npm package. If you removed the package first, `npx mcpsense@latest uninstall` still cleans up. Every changed file is backed up next to the original until then.
+`mcpsense status` shows which apps and servers are protected and what was blocked. `mcpsense uninstall` puts every setting back, exactly as it was if you changed nothing since. If you did, your changes stay, and it tells you where it keeps the copy from before. Run it before you remove the npm package. If you removed the package first, `npx mcpsense@latest uninstall` still cleans up. Every changed file is backed up next to the original until then.
 
 ## How it works
 

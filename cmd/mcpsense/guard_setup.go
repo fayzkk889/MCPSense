@@ -308,7 +308,15 @@ func wrapLaunch(program string, programArgs []string, identity, mode, server str
 	if server == "mcpsense" || l.Command == "mcpsense" || strings.Contains(strings.Join(l.Args, " "), "mcpsense mcp serve") || len(l.Args) > 1 && l.Args[len(l.Args)-2] == "mcp" && l.Args[len(l.Args)-1] == "serve" {
 		return nil, server + ": MCPSense itself, left as is"
 	}
-	if guardedAt(l.Args) >= 0 {
+	if at := guardedAt(l.Args); at >= 0 {
+		// Installing again repairs a server whose Node.js or MCPSense has moved.
+		start := 0
+		for start < at && (l.Args[start] != "guard" || l.Args[start+1] != "run") {
+			start++
+		}
+		if args := append(append([]string{}, programArgs...), l.Args[start:]...); l.Command != program || !reflect.DeepEqual(args, l.Args) {
+			return &launch{Command: program, Args: args}, server + ": already protected"
+		}
 		return nil, server + ": already protected"
 	}
 	wrapped := append([]string{}, programArgs...)
@@ -586,7 +594,12 @@ func rewriteTOMLServers(original []byte, key string, changed map[string]map[stri
 	}
 	data := []byte(strings.Join(lines, ""))
 	var got map[string]interface{}
-	if toml.Unmarshal(data, &got) != nil || !reflect.DeepEqual(got, want) {
+	if toml.Unmarshal(data, &got) != nil {
+		return nil, refuse
+	}
+	dropEmpty(got) // taking out the only server leaves no table behind
+	dropEmpty(want)
+	if !reflect.DeepEqual(got, want) {
 		return nil, refuse
 	}
 	return data, nil

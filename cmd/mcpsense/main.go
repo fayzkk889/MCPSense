@@ -94,7 +94,7 @@ func scanCmd() *cobra.Command {
 Target auto-detection:
   package-lock.json npm dependency declarations (also npm-shrinkwrap.json)
   *.json file       manifest or MCP client configuration
-  directory         combined source, config, manifest and skill inspection
+  directory         source, config, manifest, skill and npm lockfile inspection
   http:// or https: guarded live HTTP metadata discovery
   command string    live stdio; requires --allow-exec
 
@@ -104,7 +104,15 @@ Private/loopback HTTP targets require --allow-private-network.
 
 Configuration is loaded from .mcpsenserc.json in the current directory.
 CLI flags override config file values.`,
-		Args: cobra.ExactArgs(1),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return fmt.Errorf("say what to scan. For the folder you are in, run: %s scan .", typed())
+			}
+			if len(args) > 1 {
+				return fmt.Errorf("scan takes one folder, file or web address. If its name has spaces, put it in quotes: %s scan %q", typed(), strings.Join(args, " "))
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := args[0]
 			report.AppVersion = version

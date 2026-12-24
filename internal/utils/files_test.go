@@ -15,7 +15,7 @@ func TestSourceSymlinkNotRead(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "linked.go")); err != nil {
 		t.Skip("symlink permission unavailable")
 	}
-	if _, err := DiscoverSourceFiles(root); err == nil {
+	if found, err := DiscoverSourceFiles(root, false); err != nil || len(found.Files) != 0 || len(found.Closed) != 1 {
 		t.Fatal("symlinked source silently read")
 	}
 }
