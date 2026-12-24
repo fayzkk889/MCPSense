@@ -20,11 +20,11 @@ jobs:
       - name: Inspect the changed configuration offline
         id: scan
         if: hashFiles('.vscode/mcp.json') != ''
-        uses: fayzkk889/MCPSense@490049e8d13fcb77e7b4b788a35d26375fc42112 # v0.5.0
+        uses: fayzkk889/MCPSense@d52ebed9fc0e11321c5772a15c152350e1c461e5 # v0.7.0
         with:
           target: .vscode/mcp.json
           mode: config
-          version: '0.5.0'
+          version: '0.7.0'
           offline: 'true'
           sarif-upload: 'false'
           fail-on: none
