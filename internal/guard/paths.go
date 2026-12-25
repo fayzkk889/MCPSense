@@ -67,7 +67,7 @@ func (j *judge) mayDestroy(word string) bool {
 		return true
 	}
 	for dir := range j.made {
-		if within(p, dir) {
+		if within(p, dir) || madeAs(p, dir) {
 			return true
 		}
 	}

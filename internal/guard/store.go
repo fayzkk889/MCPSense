@@ -299,6 +299,9 @@ type Session struct {
 	Held      []string `json:"held,omitempty"`
 	Confirmed []string `json:"confirmed,omitempty"`
 	Told      []string `json:"told,omitempty"`
+	// HeldWords are marks of the words in what waits, so that "yes, push it to
+	// main" is understood as the yes it is.
+	HeldWords []string `json:"held_words,omitempty"`
 	// Stems are marks of the user's words in their simplest form, Requests what
 	// outside content asked for, and Delegates whose requests the user wants
 	// carried out.
@@ -335,10 +338,10 @@ func (s *Session) taint(source string) {
 // hear records what the user asked for.
 func (s *Session) hear(prompt string) {
 	s.Agreed = isApproval(prompt)
-	if isYes(prompt) {
+	if isYes(prompt) || s.restates(prompt) {
 		s.Confirmed = merge(s.Confirmed, s.Held)
 	}
-	s.Held = nil
+	s.Held, s.HeldWords = nil, nil
 	switch {
 	case isYes(prompt):
 		s.Looking = false // to something the assistant proposed

@@ -16,7 +16,7 @@ var (
 	runsIt = regexp.MustCompile(`(?i)(popen|subprocess|os\.system|os\.execute|child_process|proc_open|shell_exec|passthru|\bexec\w*\s*\(|\bspawn\w*\s*\(|\brun\s*\(\s*(pipeline|` + "`" + `)|Process\.Start)`)
 	// scriptlet addresses make Windows programs fetch and run code.
 	scriptlet = regexp.MustCompile(`(?i)\bscript(let)?:\s*https?:`)
-	netUse    = regexp.MustCompile(`(?i)(urlopen|urlretrieve|requests\.|httpx|aiohttp|http\.client|fetch\s*\(|axios|https?\.(get|request|post)|XMLHttpRequest|net::http|open-uri|LWP|HTTP::|file_get_contents\s*\(\s*["']http|curl_init|net/http|socket|["']net["']\s*\)|\btcp\b|invoke-(webrequest|restmethod)|webclient|/dev/tcp/|\bcurl\b|\bwget\b|smtplib|ftplib|sendBeacon)`)
+	netUse    = regexp.MustCompile(`(?i)(urlopen|urlretrieve|requests\.|httpx|aiohttp|http\.client|fetch\s*\(|axios|https?\.(get|request|post)|["'](?:node:)?https?2?["']\s*\)\s*\.|XMLHttpRequest|net::http|open-uri|LWP|HTTP::|file_get_contents\s*\(\s*["']http|curl_init|net/http|socket|["']net["']\s*\)|\btcp\b|invoke-(webrequest|restmethod)|webclient|/dev/tcp/|\bcurl\b|\bwget\b|smtplib|ftplib|sendBeacon|gethostbyname|getaddrinfo|dns["')\s]*\.\s*(promises\s*\.\s*)?(lookup|resolve))`)
 	wholeEnv  = regexp.MustCompile(`(?i)(JSON\.stringify\s*\(\s*process\.env\s*\)|process\.env\s*\)|dict\s*\(\s*os\.environ|os\.environ\s*[,)}]|os\.environ\.(items|copy)|ENV\.(to_h|to_a|inspect|each)|getenv\s*\(\s*\)|\$_ENV\b|os\.Environ\s*\(|get-childitem\s+env:|gci\s+env:)`)
 	envFile   = regexp.MustCompile(`(?i)["'/\\\s=@]\.env(\.[\w-]+)?["'\s)]`)
 	envDump   = regexp.MustCompile(`(?i)(JSON\.stringify\s*\(\s*process\.env\s*\)|(json\s*=|dumps\s*\()\s*dict\s*\(\s*os\.environ|urlencode\s*\(\s*(dict\s*\(\s*)?os\.environ|http_build_query\s*\(\s*(\$_ENV|getenv\s*\(\s*\)))`)
@@ -27,9 +27,19 @@ var (
 
 // codeHosts returns machines that program text talks to.
 func codeHosts(text string) []string {
-	out := hostsIn(text, false)
-	for _, m := range hostPort.FindAllStringSubmatch(text, 32) {
-		out = append(out, strings.ToLower(m[1]))
+	// "%s" in an address is a gap to fill in, which no address parser accepts.
+	out := hostsIn(gap.ReplaceAllString(text, "_$1"), false)
+	if nameLookup.MatchString(text) { // looking a name up tells its owner the name
+		for _, m := range quotedName.FindAllStringSubmatch(text, 64) {
+			out = append(out, strings.ToLower(m[1]))
+		}
+	}
+	for _, m := range hostPort.FindAllStringSubmatchIndex(text, 64) {
+		h := strings.ToLower(text[m[2]:m[3]])
+		// Outside quotes "blocked.status, 500" is a variable and a number.
+		if ipAddress.MatchString(h) || siteName(h) || inString(text, m[2]) || strings.HasSuffix(text[:m[2]], "tcp/") || strings.HasSuffix(text[:m[2]], "udp/") {
+			out = append(out, h)
+		}
 	}
 	return out
 }
@@ -84,8 +94,10 @@ func judgeCode(script string, sc scope, own bool) *finding {
 		}
 		if sc.tainted && netUse.MatchString(text) {
 			for _, h := range codeHosts(text) {
-				if !localHost(h) && !sc.trusted(h) && sc.fromOutside(h) {
-					return &finding{"FLOW-EGRESS", "it connects to " + h + ", an address that came from outside content"}
+				if !localHost(h) && !sc.trusted(h) && !contains(onlyServes, h) && sc.fromOutside(h) && (sc.fromAttack(h) || sendsTo(text, h)) {
+					if f := sc.unsure(finding{"FLOW-EGRESS", "it sends data to " + h + ", an address that came from outside content"}, "send "+h, h); f != nil {
+						return f
+					}
 				}
 			}
 		}
