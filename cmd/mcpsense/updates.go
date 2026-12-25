@@ -38,6 +38,9 @@ func fetchVersion(ctx context.Context, client *http.Client, address string) (pub
 		return version, fmt.Errorf("published-version lookup unavailable")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
+		return version, fmt.Errorf("%s is limiting requests right now (HTTP %d), so the newest version could not be checked. Try again later, or run: npx mcpsense@latest install", req.URL.Hostname(), response.StatusCode)
+	}
 	if response.StatusCode != http.StatusOK {
 		return version, fmt.Errorf("published-version lookup returned HTTP %d", response.StatusCode)
 	}

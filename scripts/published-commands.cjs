@@ -103,7 +103,7 @@ async function main() {
     let {code, out} = await run(`mcpsense ${args}`, u);
     // GitHub's own machines share addresses, and GitHub limits lookups per address.
     // Only there, and only for that answer, the words and options are checked instead.
-    if (process.env.GITHUB_ACTIONS && /--check\b/.test(args) && code === 2 && /GitHub: published-version lookup (?:returned HTTP (?:403|429)|unavailable)/.test(out)) {
+    if (process.env.GITHUB_ACTIONS && /--check\b/.test(args) && code === 2 && /GitHub: (?:api\.github\.com is limiting requests|published-version lookup (?:returned HTTP (?:403|429)|unavailable))/.test(out)) {
       tally.refused++; ({code, out} = await run(`mcpsense ${args} --help`, u));
     }
     const allowed = /^scan/.test(args) && !spelled ? [0, 1] : [0];

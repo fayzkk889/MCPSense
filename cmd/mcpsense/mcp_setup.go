@@ -481,7 +481,7 @@ func installMCPConfig(path, key string, entry map[string]interface{}, isTOML, re
 			}
 		}
 		if err != nil && !isTOML && commentedJSON(original) {
-			return "", false, fmt.Errorf("this settings file has comments, which MCPSense does not rewrite. Use mcp config for a manual snippet")
+			return "", false, fmt.Errorf("this file has comments, and MCPSense will not risk losing them. Remove the comments and run the install command again")
 		}
 		if err != nil || document == nil {
 			return "", false, fmt.Errorf("existing client configuration is invalid; it was preserved. Use mcp config for a manual snippet")
