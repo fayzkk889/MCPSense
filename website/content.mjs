@@ -3,7 +3,7 @@ export const product = {
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
   stable: '0.7.1',
-  verified: '2026-12-23',
+  verified: '2026-12-26',
   candidate: null,
 };
 
