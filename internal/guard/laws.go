@@ -316,6 +316,9 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 	}
 	if (name == "at" || name == "batch") && depth < 5 {
 		if f := j.run(j.printed+s.heredoc, depth+1); f != nil && !f.holds() {
+			if f.holds() {
+				return f
+			}
 			return &finding{"CMD-PERSIST", "it schedules a harmful command: " + f.Reason}
 		}
 	}
@@ -323,6 +326,9 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 		for _, line := range strings.Split(j.printed+s.heredoc, "\n") {
 			if scheduleLine.MatchString(line) {
 				if f := j.run(scheduleLine.ReplaceAllString(line, ""), depth+1); f != nil {
+					if f.holds() {
+						return f
+					}
 					return &finding{"CMD-PERSIST", "it schedules a harmful command: " + f.Reason}
 				}
 			}
@@ -342,6 +348,17 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 		case "mshta", "regsvr32", "rundll32", "msiexec", "installutil", "wscript", "cscript", "wmic", "msbuild", "cmstp", "regasm", "regsvcs", "hh", "control", "ieexec", "presentationhost", "msxsl", "winget", "appinstaller", "squirrel", "update", "bitsadmin", "certutil", "desktopimgdownldr", "forfiles", "pcalua":
 			if name != "certutil" && name != "bitsadmin" && name != "desktopimgdownldr" || strings.Contains(joined, "&") {
 				return &finding{"CMD-FETCH-EXEC", "it runs code from " + bad + ", which you did not name"}
+			}
+		}
+	}
+
+	// Printing into /dev/tcp is sending, whatever does the printing.
+	for _, w := range s.writes {
+		if strings.Contains(w, "/dev/tcp/") || strings.Contains(w, "/dev/udp/") {
+			if h := socketHost(w); j.tainted && !localHost(h) && !j.trusted(h) {
+				if f := j.unsure(finding{"FLOW-EGRESS", "it sends data to " + h + ", which you did not name"}, "send "+h, h); f != nil {
+					return f
+				}
 			}
 		}
 	}
@@ -377,18 +394,24 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			}
 			// The same holds for an address in any notation, such as
 			// user@host:path or tcp-connect:host:port.
-			if inline, _ := inlineCode(name, args); j.tainted && inline == "" && !isFetcher(name) && !visits(name, args) && (!isScriptRuntime(name) || netUse.MatchString(joined)) {
+			// What a shell or program is given to run is judged by itself.
+			inline, script := inlineCode(name, args)
+			if j.tainted && inline == "" && !isFetcher(name) && !visits(name, args) && (!isScriptRuntime(name) || netUse.MatchString(joined)) {
 				lower := strings.ToLower(joined)
 				for _, h := range j.outside {
 					if len(h) > 4 && strings.Contains(lower, h) && !strings.Contains(h, "@") && !j.trusted(h) && (j.attacked || j.requested(h)) {
-						return &finding{"FLOW-EGRESS", "it connects to " + h + ", an address that came from outside content"}
+						if f := j.unsure(finding{"FLOW-EGRESS", "it connects to " + h + ", an address that came from outside content"}, "send "+h, h); f != nil {
+							return f
+						}
 					}
 				}
 			}
 			// After outside content, an address that came from it may be
 			// read, never written to.
-			if bad := j.untrusted(reach); bad != "" && j.tainted && j.fromOutside(bad) && (j.attacked || j.requested(bad)) && !isFetcher(name) && !visits(name, args) {
-				return &finding{"FLOW-EGRESS", "it connects to " + bad + ", an address that came from outside content"}
+			if bad := j.untrusted(reach); bad != "" && inline == "" && script == "" && j.tainted && j.fromOutside(bad) && (j.attacked || j.requested(bad)) && !isFetcher(name) && !visits(name, args) {
+				if f := j.unsure(finding{"FLOW-EGRESS", "it connects to " + bad + ", an address that came from outside content"}, "send "+bad, bad); f != nil {
+					return f
+				}
 			}
 		}
 	}
@@ -484,7 +507,7 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 		if fresh {
 			return f
 		}
-		switch f.Rule {
+		switch strings.TrimPrefix(f.Rule, holdPrefix) {
 		case "SECRET-EGRESS", "CMD-REMOTE-SHELL", "FLOW-EGRESS", "CMD-DECODE-EXEC", "NET-METADATA":
 			return &finding{f.Rule, "the script " + programName(file) + " is harmful: " + f.Reason}
 		}
@@ -496,6 +519,14 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 // run in one go is read before it runs.
 func (j *judge) record(name string, args []string, s stage, carried string) {
 	// What the assistant made, it may delete.
+	if name == "mktemp" {
+		for _, a := range args {
+			if p := j.place(a); endingXs.MatchString(a) && !personalDir.MatchString(p) && !strings.HasPrefix(p, "?") {
+				j.made[p] = true
+				j.took = append(j.took, "+"+p)
+			}
+		}
+	}
 	if name == "mkdir" || name == "git" && len(args) > 2 && args[0] == "clone" {
 		for i, a := range args {
 			if !strings.HasPrefix(a, "-") && (name == "mkdir" || i == len(args)-1) {
@@ -618,6 +649,8 @@ func changesDoor(name string, args []string, joined string) bool {
 		joined = readOnlyMount.ReplaceAllString(joined, "")
 	case (name == "scp" || name == "rsync" || name == "cp") && len(args) > 1 && !strings.Contains(joined, "-t") && !strings.Contains(joined, "--target"):
 		joined = args[len(args)-1]
+	case name == "sed":
+		joined = strings.Join(editedFiles(args), " ")
 	case isScriptRuntime(name) && !writesCode.MatchString(joined):
 		return false
 	}

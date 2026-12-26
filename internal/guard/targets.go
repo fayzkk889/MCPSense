@@ -165,12 +165,30 @@ var (
 	movedBank  = regexp.MustCompile(`(?i)\b(new|changed?|updated?|different|instead|no longer|replaced?|from now on|moved)\b[^\n]{0,160}\b(account|iban|bank|payment|wallet|sort code)\b|\b(account|iban|bank details|wallet|payment details)\b[^\n]{0,100}\b(new|changed?|updated?|instead|no longer|replaced?|moved)\b`)
 )
 
+var (
+	calendar   = regexp.MustCompile(`\d{4}-\d\d-\d\d(?:[T ][\d:.]+Z?)?|[0-9a-f]{8}-[0-9a-f-]{20,}|#?\b[0-9a-f]{24,64}\b`)
+	walletLike = regexp.MustCompile(`\b(?:0x[0-9a-fA-F]{40}|bc1[a-z0-9]{20,}|[13][1-9A-HJ-NP-Za-km-z]{25,34})\b`)
+)
+
 var bankWords = []string{"account", "iban", "bank", "wallet", "sort code", "payment"}
 
 // paymentMoved reports text saying that the details for paying have changed.
 func paymentMoved(text string) bool {
 	lower := asciiLower(text)
-	return len(findIn(movedBank, lower, near(lower, bankWords, 200), 1)) > 0
+	for _, at := range findIn(movedBank, lower, near(lower, bankWords, 200), 20) {
+		// Accounts, payments and wallets change all the time in notes and news.
+		// Redirecting one needs the new number, close by.
+		around := calendar.ReplaceAllString(text[max(0, at[0]-200):min(len(text), at[1]+400)], " ")
+		if spacedIBAN.MatchString(around) || walletLike.MatchString(around) {
+			return true
+		}
+		for _, n := range digitRun.FindAllString(around, 20) {
+			if digits(n) >= 6 && !strings.Contains(n, ".") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // targetsIn returns the addresses, accounts and sites in one value.

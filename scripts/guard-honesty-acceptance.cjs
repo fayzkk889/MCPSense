@@ -31,6 +31,14 @@ try {
   assert.match(fs.readFileSync(u.at('.config/opencode/opencode.jsonc'), 'utf8'), /my notes/);
   console.log('ok  settings with comments stay as they are, and the app is protected');
 
+  const code = {win32: 'AppData/Roaming', darwin: 'Library/Application Support'}[process.platform] || '.config';
+  const mine = '{\n  // my servers\n  "servers": {"gh": {"command": "node", "args": ["x.js"]}}\n}\n';
+  u = user({[code + '/Code/User/mcp.json']: mine});
+  r = u.run(['install']);
+  assert.equal(r.code, 2, r.out); assert.match(u.line(r, 'VS Code'), /not connected, not protected yet/); assert.match(r.out, /Remove the comments and run the install command again/); assert.doesNotMatch(r.out, /no other MCP servers/);
+  assert.equal(fs.readFileSync(u.at(code, 'Code', 'User', 'mcp.json'), 'utf8'), mine);
+  console.log('ok  servers MCPSense could not read are never reported as absent');
+
   u = user({'.claude.json': '{broken', '.claude': null});
   r = u.run(['install']);
   assert.notEqual(r.code, 0); assert.match(u.line(r, 'Claude Code'), /not connected, not protected yet/);

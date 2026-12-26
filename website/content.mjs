@@ -2,7 +2,7 @@ export const product = {
   name: 'MCPSense',
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
-  stable: '0.7.0',
+  stable: '0.7.1',
   verified: '2026-12-23',
   candidate: null,
 };
@@ -167,6 +167,18 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
 ];
 
 export const releases = [
+  {
+    version: '0.7.1', status: 'Released', date: '2026-12-26', title: 'It gets in your way less.',
+    intro: 'MCPSense used to block ordinary work it could not explain. Now it blocks what is harmful, asks about what is unclear, and leaves your own things alone.',
+    items: [
+      'Pushing a branch, checking your own website and opening a page on your own computer no longer get blocked.',
+      'When it isn’t sure, it asks. “Yes, push it to main” now counts as a yes.',
+      'Addresses that came from an attack stay blocked, and so do leaked credentials. A yes can’t release those.',
+      'Notes that mention an account and a change no longer set off the payment warning.',
+    ],
+    note: 'It will still sometimes ask when it shouldn’t, mostly about deleting folders outside your project.',
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.7.1', label: 'Read the release notes',
+  },
   {
     version: '0.7.0', status: 'Released', date: '2026-12-23', title: 'A scan you can use on your own project.',
     intro: 'The scanner now follows where a value comes from. It finds what it used to miss, leaves ordinary code alone and says what it left out.',

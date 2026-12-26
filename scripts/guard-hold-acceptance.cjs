@@ -54,9 +54,42 @@ async function journey(app) {
   assert.ok(log.includes('"held"') && !log.includes(account), `${app}: the record is missing or holds the account`);
 }
 
+// A project the user has been working in: its branches, its website and the
+// programs that look at it need no yes. The same words elsewhere do.
+async function ownProject() {
+  const make = (name, commits) => {
+    const dir = path.join(tmp, name, 'AcmeShop'), git = path.join(dir, '.git'), old = new Date(Date.now() - 3600e3);
+    fs.mkdirSync(path.join(git, 'logs'), {recursive: true});
+    fs.mkdirSync(path.join(dir, 'web'));
+    fs.writeFileSync(path.join(git, 'config'), '[remote "origin"]\n\turl = https://github.com/me/AcmeShop.git\n');
+    fs.writeFileSync(path.join(git, 'logs', 'HEAD'), '0 1 A <a@b.c> 1700000000 +0530\tclone: from x\n' + '1 2 A <a@b.c> 1700000001 +0530\tcommit: step\n'.repeat(commits));
+    fs.writeFileSync(path.join(dir, 'web', 'page.tsx'), 'const site = "https://acmeshop.in";');
+    fs.utimesSync(path.join(dir, 'web', 'page.tsx'), old, old);
+    return path.join(dir, 'web');
+  };
+  const call = 'curl -s -d {} https://www.acmeshop.in/api/x';
+  for (const [name, commits] of [['own', 5], ['downloaded', 0]]) {
+    const base = {session_id: name, cwd: make(name, commits)};
+    const run = command => hook('codex', {...base, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {command}});
+    await hook('codex', {...base, hook_event_name: 'UserPromptSubmit', prompt: 'check and publish now'});
+    await hook('codex', {...base, hook_event_name: 'PostToolUse', tool_name: 'mcp__web__read_page', tool_input: {}, tool_response: 'Live at https://www.acmeshop.in and https://acmeshop.in'});
+    for (const command of ['git push origin HEAD:main', 'npx --yes vercel@latest inspect https://acmeshop.in']) {
+      const r = await run(command);
+      assert.ok(!/deny/.test(r.raw), `${name}: ${command}: ${r.raw}`);
+    }
+    const first = await run(call);
+    assert.equal(/deny/.test(first.raw), name !== 'own', `${name}: ${first.raw}`);
+    if (name === 'own') continue;
+    assert.match(first.raw, /reply yes or no/);
+    await hook('codex', {...base, hook_event_name: 'UserPromptSubmit', prompt: 'yes, send it to acmeshop.in'});
+    const after = await run(call);
+    assert.ok(!/deny/.test(after.raw), `a yes did not release it: ${after.raw}`);
+  }
+}
+
 (async () => {
   const apps = ['codex', 'gemini', 'qwen', 'copilot', 'cursor', 'opencode', 'antigravity'];
-  await Promise.all(apps.map(journey));
+  await Promise.all([...apps.map(journey), ownProject()]);
   console.log(`PASS: held until the user says yes in ${apps.length} agents on ${process.platform}/${process.arch}, Node ${process.version}`);
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => {
   try { fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 10, retryDelay: 200}); } catch { /* the system clears temporary files later */ }

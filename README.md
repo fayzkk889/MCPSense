@@ -82,7 +82,7 @@ No tool stops everything, and we publish what got through:
 
 - **180 of 197** attacks from public collections were stopped. Nobody opened them while the rules were being written
 - **8 of 20** were stopped when we wrote the attacks ourselves with the source code open. This is the number we are working on
-- **92 of 29,049** real actions from one developer's past work were interrupted, which is 0.3%
+- **72 of 7,714** real actions from one developer's recent work were interrupted, which is 0.9%. Most were in a session spent testing attacks
 - **27 of 144** everyday test tasks needed one yes
 
 "Stopped" means blocked, or held until you answer. [How we measured this](docs/guard.md#measured), and [what it does not cover](docs/guard.md#limits). The scanner misses things too: its results on 151 published reports are in the [0.7.0 notes](docs/engineering/release-notes-0.7.0.md).

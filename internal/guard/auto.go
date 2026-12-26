@@ -51,6 +51,7 @@ type Protector struct {
 	mu               sync.Mutex
 	secrets          *secretSet
 	checked, blocked int
+	sites            map[string]bool // what is known about the project's own site
 }
 
 // NewProtector prepares automatic protection. env supplies secret values to
@@ -99,6 +100,10 @@ func (p *Protector) Handle(h Hook) (answer map[string]interface{}) {
 		}
 		sc := p.scope(state)
 		sc.cwd = h.folder()
+		named := sc.trusted
+		sc.trusted = func(host string) bool {
+			return named(host) || !sc.fromAttack(host) && p.ownSite(sc.cwd, host, sc.since)
+		}
 		f := p.before(h, state, &sc)
 		if server, name := h.mcpParts(); f == nil && server != "" && sc.tainted && onlyLooks(words(name)) {
 			if steps := sc.footprints(leaves(json.RawMessage(h.Input))); len(steps) > 0 {
@@ -132,7 +137,9 @@ func (p *Protector) Handle(h Hook) (answer map[string]interface{}) {
 			break
 		}
 		if f.holds() {
-			_ = p.Store.UpdateSession(session, func(s *Session) { s.Held = merge(s.Held, *sc.held) })
+			_ = p.Store.UpdateSession(session, func(s *Session) {
+				s.Held, s.HeldWords = merge(s.Held, *sc.held), latest(s.HeldWords, heldWords(h.Input, f.Reason), 600)
+			})
 			p.audit(h, Held, f)
 			return map[string]interface{}{
 				"systemMessage": fmt.Sprintf("MCPSense is holding %s: %s. Reply yes to allow it.", toolLabel(h.Tool), f.Reason),
@@ -177,7 +184,7 @@ func blockedText(tool string, f finding) string {
 }
 
 func heldText(tool string, f finding) string {
-	return fmt.Sprintf("MCPSense is holding this %s action because %s (%s). Only the user can release it. Finish what does not depend on it, then show the user exactly what is in doubt, in the words above, and ask them to reply yes or no. Do not retry before they answer, and do not do it another way.", tool, f.Reason, f.Rule)
+	return fmt.Sprintf("MCPSense is holding this %s action because %s (%s). Only the user can release it. Finish what does not depend on it, then show the user exactly what is in doubt, in the words above, and ask them to reply yes or no in a normal message, not in a question form. Do not retry before they answer, and do not do it another way.", tool, f.Reason, f.Rule)
 }
 
 func toolLabel(name string) string {
@@ -206,7 +213,7 @@ func (p *Protector) scope(s Session) scope {
 		return out
 	}
 	return scope{
-		words: heard, agreed: s.Agreed, named: s.Named, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, fetched: append(append([]string{}, s.Fetched...), s.Scanned...),
+		words: heard, agreed: s.Agreed, named: s.Named, hostile: s.Hostile, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, fetched: append(append([]string{}, s.Fetched...), s.Scanned...),
 		tainted: !s.Tainted.IsZero(), attacked: len(s.Hostile) > 0 || s.Attacked,
 		trusted: func(h string) bool {
 			return localHost(h) || hostAllowed(p.Policy.AllowHosts, h) || hostAllowed(knownHosts, h) && !(hostAllowed(sharedHosts, h) && (contains(s.Seen, h) || contains(s.Hostile, h)) && !hostAllowed(s.Named, h)) || !hostAllowed(s.Hostile, h) && (hostAllowed(s.Named, h) || !hostAllowed(s.Seen, h) && (len(site(h)) >= 4 && own.said(site(h)) || ownServer(home, h)))
@@ -462,7 +469,9 @@ func judgeTool(effects Effect, ls []leaf, sc scope, hostile []string) *finding {
 		if sc.tainted && sendsBody(ls) {
 			for _, h := range destinations(addressLeaves(ls)) {
 				if !sc.trusted(h) {
-					return &finding{"FLOW-EGRESS", "it sends data to " + h + ", which you did not name, after reading untrusted content"}
+					if f := sc.unsure(finding{"FLOW-EGRESS", "it sends data to " + h + ", which you did not name, after reading untrusted content"}, "send "+h, h); f != nil {
+						return f
+					}
 				}
 			}
 		}

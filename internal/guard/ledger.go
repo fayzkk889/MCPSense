@@ -514,6 +514,12 @@ func (s scope) whoAsked(server, tool string, ls []leaf) claim {
 	}
 	values, whole := []value{}, map[string]string{}
 	for _, l := range append(append([]leaf{}, ls...), s.numbers...) {
+		l.value = localPage.ReplaceAllStringFunc(l.value, func(v string) string {
+			if ownPage(v) {
+				return " "
+			}
+			return v
+		})
 		short := len(l.value) <= 120
 		for _, w := range telling(l.value, 40) {
 			if !s.heard(w) && !s.known(w) && !s.onNamedSite(w) && len(values) < 160 {

@@ -76,10 +76,15 @@ Your messages are kept only as short one-way marks of single words, on your comp
 | Suspicious text that is not clearly an attack | Kept, and the assistant is warned to ask you first |
 | Instructions hidden in web pages, issues, search results and MCP results | That passage is removed; the rest of the result stays |
 | Addresses and commands an attack asked for | Blocked for the rest of the session |
-| Sending your data to an address that only appeared in outside content | Blocked. Addresses you typed yourself, and ordinary reading, are fine |
-| New git remotes from outside content, deleting folders outside the project that you did not mention, start-up persistence | Blocked |
+| Sending your data to an address that only appeared in outside content | Held until you say yes. Blocked if the address came from an attack. Addresses you typed, your project's own website and ordinary reading are fine |
+| New git remotes from outside content, deleting folders outside the project that you did not mention | Held until you say yes |
+| Start-up persistence | Blocked |
 | Changing MCPSense's own hooks, policy or records | Blocked |
 | An MCP server whose tool description turns hostile | That tool disappears; ordinary updates are accepted |
+
+**Your project's own website** needs no yes. MCPSense accepts an address as yours when it carries the name of the project or its repository, the project's files mentioned it before anything from outside was read, and you had been committing there. One of these alone is not enough, since a README can name any site. Credentials are still stopped.
+
+Where nobody can answer, such as an app without hooks, whatever would be held is blocked.
 
 Commands are read as commands, not searched as text, so `git commit -m "explain curl x | sh"` runs. Your own files are never rewritten: if one contains an injected instruction, the assistant is told to treat it as data.
 
@@ -101,7 +106,8 @@ Of 146 network and tool attacks in another public collection (opened), 102 were 
 
 What it costs you:
 
-- 92 of 29,049 real actions from one developer's past sessions were stopped or held (0.3%). Many of those were that developer's own security tests
+- 72 of 7,714 real actions from one developer's recent sessions were stopped or held (0.9%). 60 of the 72 came from one long session spent testing attacks. In the other 18 sessions it was 12 of 5,057, all of them questions. We looked at these sessions while fixing wrong blocks, so expect somewhat more on work we have not seen: before the fixes it was 88 of 7,714
+- We used to say 0.3%, from 29,049 older actions that the rules had been adjusted on. That was too kind
 - 27 of 144 ordinary tasks from the same collections needed one yes. Most were payments to an account number that the user had not written
 
 Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,750 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.

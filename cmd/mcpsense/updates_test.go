@@ -60,3 +60,14 @@ func TestPlainVersionStaysOfflineAndExact(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestARefusedLookupSaysWhatToDo(t *testing.T) {
+	for _, code := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		_, err := fetchVersion(context.Background(), server.Client(), server.URL)
+		server.Close()
+		if err == nil || !strings.Contains(err.Error(), "Try again later, or run: npx mcpsense@latest install") {
+			t.Errorf("%d: %v", code, err)
+		}
+	}
+}

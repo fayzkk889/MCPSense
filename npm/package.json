@@ -1,7 +1,7 @@
 {
   "name": "mcpsense",
   "mcpName": "io.github.fayzkk889/mcpsense",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Blocks attacks on AI agents while they work, and scans MCP servers for security problems.",
   "bin": {
     "mcpsense": "bin/run.js"

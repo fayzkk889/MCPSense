@@ -119,7 +119,7 @@ export function homeView({ product, articles, storyRow, command }) {
       <figure>${field()}<figcaption><strong>180 of 197 attacks stopped.</strong> These come from public collections. Nobody opened them while the rules were being written. The hollow ones got through.</figcaption></figure>
       <figure>${insiders()}<figcaption><strong>8 of 20 stopped.</strong> We wrote these ourselves with the source code open. This is the number we’re working on, and the reason to still read what your assistant did.</figcaption></figure>
     </div>
-    <div class="cost"><p><strong>92 of 29,049</strong> real actions from one developer’s past work were interrupted. That’s 0.3%.</p><p><strong>27 of 144</strong> everyday test tasks needed one yes. Most were payments to an account number the user hadn’t typed.</p><p>“Stopped” means blocked, or held until you answer. <a href="${product.github}/blob/main/docs/guard.md#measured">How we measured this</a></p></div>
+    <div class="cost"><p><strong>72 of 7,714</strong> real actions from one developer’s recent work were interrupted. That’s 0.9%, and most were in a session spent testing attacks.</p><p><strong>27 of 144</strong> everyday test tasks needed one yes. Most were payments to an account number the user hadn’t typed.</p><p>“Stopped” means blocked, or held until you answer. <a href="${product.github}/blob/main/docs/guard.md#measured">How we measured this</a></p></div>
   </div></section>
 
   <section class="container section apps" id="apps">

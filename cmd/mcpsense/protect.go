@@ -338,6 +338,8 @@ func installCmd() *cobra.Command {
 				state += ", protected (commands, web pages, files and MCP tools)"
 			case servers > 0:
 				state += fmt.Sprintf(", protected (%d MCP %s)", servers, plural(servers, "server"))
+			case err != nil: // its servers are unknown, so nothing is said about them
+				state += ", not protected yet"
 			default:
 				state += ", no other MCP servers to protect yet"
 			}
@@ -352,7 +354,7 @@ func installCmd() *cobra.Command {
 				fmt.Fprintf(out, "  %-15s   Its first start can take a few minutes: OpenCode downloads its own plugin files once.\n", "")
 			}
 			for _, line := range strings.Split(notes.String(), "\n") {
-				if strings.Contains(line, "Not changed") && !alone || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") && !hooked(client) || strings.Contains(line, "update Claude Code") {
+				if strings.Contains(line, "Not changed") && !alone && err == nil || strings.Contains(line, "not protected,") || strings.Contains(line, "remote server") && !hooked(client) || strings.Contains(line, "update Claude Code") {
 					if strings.Contains(line, "remote server") && client == "claude-code" {
 						continue // hooks already check remote tools there
 					}

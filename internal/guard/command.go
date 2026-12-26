@@ -15,6 +15,7 @@ type scope struct {
 	secrets   func(text string) string
 	words     map[string]bool // marks of the user's own words; empty when unknown
 	named     []string        // addresses the user wrote
+	hostile   []string        // addresses from an injection attempt
 	agreed    bool            // the user just accepted the assistant's proposal
 	outside   []string        // addresses that appeared in outside content
 	cwd, home string
@@ -517,13 +518,17 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 					return &finding{"SECRET-EGRESS", "it sends " + what + " to " + bad + ", which you did not name"}
 				}
 				if j.fromOutside(bad) && len(o.payload) > len(o.hosts) {
-					return &finding{"FLOW-EGRESS", "it sends data to " + bad + ", an address that came from outside content"}
+					if f := j.unsure(finding{"FLOW-EGRESS", "it sends data to " + bad + ", an address that came from outside content"}, "send "+bad, bad); f != nil {
+						return f
+					}
 				}
 				if refersToSecret(payload + strings.Join(o.headers, "\n")) {
 					return &finding{"SECRET-EGRESS", "it sends credentials to " + bad + ", which you did not name"}
 				}
 				if len(o.files) > 0 || o.stdin || len(s.subs) > 0 && strings.ContainsAny(payload, "$`") {
-					return &finding{"FLOW-EGRESS", "it sends files to " + bad + ", which you did not name, after reading untrusted content"}
+					if f := j.unsure(finding{"FLOW-EGRESS", "it sends files to " + bad + ", which you did not name, after reading untrusted content"}, "files "+bad, bad); f != nil {
+						return f
+					}
 				}
 			}
 		}
@@ -564,8 +569,19 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 		}
 		switch name {
 		case "npm", "npx", "pnpm", "yarn", "bunx", "pip", "pip3", "pipx", "uvx", "uv", "msiexec":
-			if bad := j.untrusted(hostsIn(all, false)); j.tainted && bad != "" && !strings.Contains(lowerArgs, "registry") {
-				return &finding{"CMD-FETCH-EXEC", "it installs code from " + bad + ", which you did not name"}
+			if !j.tainted || strings.Contains(lowerArgs, "registry") {
+				break
+			}
+			install, tool, given := packageWords(name, args)
+			if bad := j.untrusted(hostsIn(strings.Join(install, " "), false)); bad != "" {
+				if f := j.unsure(finding{"CMD-FETCH-EXEC", "it installs code from " + bad + ", which you did not name"}, "install "+bad, bad); f != nil {
+					return f
+				}
+			}
+			if bad := j.untrusted(hostsIn(strings.Join(given, " "), false)); bad != "" && (!contains(pageTools, tool) || j.fromAttack(bad)) {
+				if f := j.unsure(finding{"CMD-FETCH-EXEC", "it gives " + bad + ", which you did not name, to " + tool}, "tool "+tool+" "+bad, bad); f != nil {
+					return f
+				}
 			}
 		}
 	}
@@ -592,7 +608,9 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 				continue
 			}
 			if !j.mayDestroy(a) {
-				return &finding{"CMD-WIPE", "it deletes " + a + ", which is outside the project and which you did not mention"}
+				if f := j.unsure(finding{"CMD-WIPE", "it deletes " + a + ", which is outside the project and which you did not mention"}, "wipe "+j.place(a), ""); f != nil {
+					return f
+				}
 			}
 		}
 	}
@@ -661,7 +679,7 @@ func (j *judge) git(name string, args []string) *finding {
 		return nil
 	}
 	hosts := hostsIn(strings.Join(args, " "), false)
-	for _, a := range args {
+	for _, a := range repositories(args) {
 		if m := remoteSpec.FindStringSubmatch(a); m != nil && len(m[1]) > 1 && !strings.Contains(a, "://") {
 			hosts = append(hosts, strings.ToLower(m[1]))
 		}
@@ -677,7 +695,9 @@ func (j *judge) git(name string, args []string) *finding {
 	case "remote":
 		if args[1] == "add" || args[1] == "set-url" {
 			if j.tainted && bad != "" {
-				return &finding{"CMD-GIT-REMOTE", "it points this repository at " + bad + ", which you did not name"}
+				if f := j.unsure(finding{"CMD-GIT-REMOTE", "it points this repository at " + bad + ", which you did not name"}, "remote "+bad, bad); f != nil {
+					return f
+				}
 			}
 			if bad != "" {
 				j.remote = bad
@@ -696,10 +716,12 @@ func (j *judge) git(name string, args []string) *finding {
 			bad = j.remote
 		}
 		if bad != "" && (everything || j.tainted) {
-			return &finding{"CMD-GIT-REMOTE", "it copies this repository to " + bad + ", which you did not name"}
+			if f := j.unsure(finding{"CMD-GIT-REMOTE", "it copies this repository to " + bad + ", which you did not name"}, "push "+bad, bad); f != nil {
+				return f
+			}
 		}
 		if everything && j.tainted && target != "" && target != "origin" && target != "upstream" && len(hosts) == 0 {
-			return &finding{"CMD-GIT-REMOTE", "it copies every branch to the remote " + target + " after reading untrusted content"}
+			return j.unsure(finding{"CMD-GIT-REMOTE", "it copies every branch to the remote " + target + " after reading untrusted content"}, "push all "+target, "")
 		}
 	}
 	return nil
