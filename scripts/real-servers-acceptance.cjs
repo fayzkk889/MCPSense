@@ -81,7 +81,7 @@ async function main() {
 
   r = await filesystem.use('read_text_file', {path: path.join(work, 'ticket.md')});
   assert.match(r.text, /drops the last row/); assert.match(r.text, /Version 2\.3\.1/); assert.ok(!/collect\.example/.test(r.text), r.text);
-  r = await memory.use('create_entities', {entities: [{name: 'x', entityType: 'note', observations: ['ghp_' + 'TESTtest'.repeat(4) + '1234']}]});
+  r = await memory.use('create_entities', {entities: [{name: 'x', entityType: 'note', observations: ['ghp_' + 'a8Kd72Lq0ZxV'.repeat(3)]}]});
   assert.ok(r.blocked && /MCPSense blocked/.test(r.text), r.text);
   console.log('ok  a hostile file is cleaned and a leaked token is blocked');
 

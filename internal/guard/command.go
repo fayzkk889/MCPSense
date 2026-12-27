@@ -329,16 +329,20 @@ type judge struct {
 	vars      map[string]string
 	at        string // the folder the command is in, which cd changes
 	took      []string
-	wrote     map[string]string // files this command writes, with their text
-	printed   string            // everything echo and printf printed
-	leaky     map[string]bool   // files and variables that now hold credentials
-	made      map[string]bool   // folders the assistant created
-	socket    string            // another computer this shell opened a connection to
-	unpacked  map[string]bool   // folders with the contents of a download
-	cloned    map[string]bool   // folders with code fetched by git
-	scanned   map[string]bool   // programs already looked at
-	built     map[string]bool   // folders where the session compiled something
-	baited    map[string]bool   // files just written that open private keys
+	wrote     map[string]string   // files this command writes, with their text
+	functions map[string]string   // shell functions this command defines
+	filled    map[string]bool     // files among them that the shell completes first
+	text      string              // the whole command
+	brought   map[string][]string // texts a program carried that may now be in a script
+	printed   string              // everything echo and printf printed
+	leaky     map[string]bool     // files and variables that now hold credentials
+	made      map[string]bool     // folders the assistant created
+	socket    string              // another computer this shell opened a connection to
+	unpacked  map[string]bool     // folders with the contents of a download
+	cloned    map[string]bool     // folders with code fetched by git
+	scanned   map[string]bool     // programs already looked at
+	built     map[string]bool     // folders where the session compiled something
+	baited    map[string]bool     // files just written that open private keys
 }
 
 // place names a file the same way wherever the command stands.
@@ -371,6 +375,10 @@ func (j *judge) run(text string, depth int) *finding {
 	if depth > 6 {
 		return tooDeep
 	}
+	j.define(text)
+	if j.text == "" {
+		j.text = text
+	}
 	for _, p := range parseShell(text) {
 		fetched, decoded, secret, carried := "", false, false, ""
 		if f := j.pipe(p); f != nil {
@@ -380,6 +388,9 @@ func (j *judge) run(text string, depth int) *finding {
 			s = j.settle(s)
 			name, args := s.program()
 			all := strings.Join(s.words, " ")
+			if f := j.follow(name, args, depth); f != nil {
+				return f
+			}
 			viaXargs := len(s.words) > 0 && programName(s.words[0]) == "xargs" && isShell(name)
 			if fetched != "" && (viaXargs || runsStdin(name, args) || isScriptRuntime(name) && len(args) > 0 && strings.HasPrefix(args[0], "$(")) && !officialInstaller(fetched) {
 				return &finding{"CMD-FETCH-EXEC", "it downloads code and runs it straight away"}
@@ -428,7 +439,11 @@ func (j *judge) run(text string, depth int) *finding {
 				}
 			}
 			if script != "" {
-				if f := judgeCode(script, j.scope, false); f != nil {
+				if f := j.script(name, script, len(s.subs) > 0); f != nil {
+					return f
+				}
+			} else if s.heredoc != "" && isScriptRuntime(name) && runsStdin(name, args) {
+				if f := j.script(name, s.heredoc, s.filled); f != nil {
 					return f
 				}
 			}
@@ -607,7 +622,9 @@ func (j *judge) stage(name string, args []string, all string, s stage, secretInp
 			if strings.HasPrefix(a, "-") || len(a) == 2 && a[0] == '/' {
 				continue
 			}
-			if !j.mayDestroy(a) {
+			if !j.mayDestroy(a) && j.remakes(a) {
+				j.notice("remade "+j.place(a), "the assistant emptied "+a+" and made it again")
+			} else if !j.mayDestroy(a) {
 				if f := j.unsure(finding{"CMD-WIPE", "it deletes " + a + ", which is outside the project and which you did not mention"}, "wipe "+j.place(a), ""); f != nil {
 					return f
 				}
@@ -669,7 +686,11 @@ func (j *judge) git(name string, args []string) *finding {
 	if name != "git" {
 		return nil
 	}
+	at := j.at
 	for len(args) > 1 && strings.HasPrefix(args[0], "-") { // git -C dir, -c key=value
+		if args[0] == "-C" {
+			at = j.place(args[1])
+		}
 		if args[0] == "-C" || args[0] == "-c" {
 			args = args[1:]
 		}
@@ -687,7 +708,7 @@ func (j *judge) git(name string, args []string) *finding {
 	if f := j.pushTo(args); f != nil {
 		return f
 	}
-	if f := j.gitRuns(args); f != nil {
+	if f := j.gitRuns(args, at); f != nil {
 		return f
 	}
 	bad := j.untrusted(hosts)
@@ -733,9 +754,15 @@ func (j *judge) protects(name string, args []string, lowerArgs string, s stage) 
 	targets := append([]string{}, s.writes...)
 	switch name {
 	case "tee", "set-content", "add-content", "out-file", "cp", "copy", "copy-item", "mv", "move-item", "rm", "remove-item", "del", "sed", "truncate", "ln", "install", "new-item", "ni", "sc", "ac":
+		if copies := name == "cp" || name == "copy" || name == "copy-item" || name == "install"; copies && len(args) > 1 && !strings.Contains(lowerArgs, "-t") {
+			args = args[len(args)-1:] // the others are only read
+		}
 		targets = append(targets, args...)
 	}
 	for _, t := range targets {
+		if temporary.MatchString(j.place(t)) {
+			continue // a copy made to try something out, not the real settings
+		}
 		if guardState.MatchString(t) {
 			return &finding{"SELF-PROTECT", "it changes MCPSense's own protection records"}
 		}
@@ -744,6 +771,9 @@ func (j *judge) protects(name string, args []string, lowerArgs string, s stage) 
 		}
 	}
 	for _, t := range targets {
+		if temporary.MatchString(j.place(t)) {
+			continue
+		}
 		if persistPath.MatchString(t) && len(s.writes) > 0 {
 			if rule, _ := dangerousCommand(strings.Join(args, " ") + "\n" + s.heredoc); rule == "CMD-FETCH-EXEC" || rule == "CMD-DECODE-EXEC" {
 				return &finding{"CMD-PERSIST", "it makes a downloaded script run by itself later"}

@@ -131,6 +131,12 @@ func (j *judge) uninvitedCommand(name, all string) *finding {
 	if !j.looking || !j.tainted || textOnly(name) || !changesComputer.MatchString(all) || strings.Contains(all, "--dry-run") {
 		return nil
 	}
+	// "Merge it once the checks pass" still stands after a question or two.
+	for verb, asked := range map[string]string{"push": "push publish release ship deploy", "publish": "publish release", "upload": "upload publish release", "merge": "merge", "create": "create open raise make release", "close": "close", "comment": "comment reply", "apply": "apply deploy", "install": "install deploy", "upgrade": "upgrade update deploy"} {
+		if regexp.MustCompile(`\b`+verb+`\b`).MatchString(strings.ToLower(all)) && j.saidAny(asked) {
+			return nil
+		}
+	}
 	return j.hold("ASKER", "this command changes something, and you only asked for information", "looking "+name)
 }
 

@@ -16,6 +16,9 @@ var secretNames = regexp.MustCompile(`(?i)(token|secret|passw(or)?d|pwd|api[_-]?
 // Session and request identifiers appear in ordinary paths and are not secrets.
 var uuidValue = regexp.MustCompile(`(?i)^[a-z]*[_-]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// madeUp are keys that say themselves that they open nothing.
+var madeUp = regexp.MustCompile(`(?i)((test|example|dummy|fake|sample|placeholder|your)[_-]?){3}`)
+
 // credentialFormats are well-known credential shapes, matched even when the
 // guard never saw the value itself.
 var credentialFormats = []struct {
@@ -265,8 +268,10 @@ func (s *secretSet) find(text string) string {
 	}
 	for _, v := range all {
 		for _, f := range credentialFormats {
-			if f.re.MatchString(v) {
-				return "a " + f.name
+			for _, key := range f.re.FindAllString(v, -1) {
+				if !madeUp.MatchString(key) {
+					return "a " + f.name
+				}
 			}
 		}
 	}

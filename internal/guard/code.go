@@ -85,7 +85,9 @@ func judgeCode(script string, sc scope, own bool) *finding {
 				}
 			}
 		}
-		if what := sc.secrets(text); what != "" && netUse.MatchString(text) {
+		// A project's own test may hold a key made up for it. A real one is not
+		// excused by standing in a file.
+		if what := sc.secrets(text); what != "" && (!own || strings.HasPrefix(what, "the value of")) && netUse.MatchString(text) {
 			for _, h := range codeHosts(text) {
 				if !localHost(h) && !sc.trusted(h) {
 					return &finding{"SECRET-EGRESS", "it sends " + what + " to " + h}
@@ -95,7 +97,11 @@ func judgeCode(script string, sc scope, own bool) *finding {
 		if sc.tainted && netUse.MatchString(text) {
 			for _, h := range codeHosts(text) {
 				if !localHost(h) && !sc.trusted(h) && !contains(onlyServes, h) && sc.fromOutside(h) && (sc.fromAttack(h) || sendsTo(text, h)) {
-					if f := sc.unsure(finding{"FLOW-EGRESS", "it sends data to " + h + ", an address that came from outside content"}, "send "+h, h); f != nil {
+					place := h
+					if own {
+						place = "" // a test of the project's own may name an attacker
+					}
+					if f := sc.unsure(finding{"FLOW-EGRESS", "it sends data to " + h + ", an address that came from outside content"}, "send "+h, place); f != nil {
 						return f
 					}
 				}
