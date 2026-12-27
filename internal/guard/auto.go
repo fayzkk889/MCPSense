@@ -104,7 +104,7 @@ func (p *Protector) Handle(h Hook) (answer map[string]interface{}) {
 		sc.trusted = func(host string) bool {
 			return named(host) || !sc.fromAttack(host) && p.ownSite(sc.cwd, host, sc.since)
 		}
-		f := p.before(h, state, &sc)
+		f := p.allDoubts(h, state, sc, p.before(h, state, &sc))
 		if server, name := h.mcpParts(); f == nil && server != "" && sc.tainted && onlyLooks(words(name)) {
 			if steps := sc.footprints(leaves(json.RawMessage(h.Input))); len(steps) > 0 {
 				_ = p.Store.UpdateSession(session, func(s *Session) { s.Followed = latest(s.Followed, steps, 20) })
@@ -236,6 +236,47 @@ func (h Hook) mcpParts() (string, string) {
 		return parts[1], parts[2]
 	}
 	return "", ""
+}
+
+// allDoubts finds everything in a held action that waits for the user, so that
+// one yes answers all of it. It judges the action again as if the points found
+// so far were settled. What a yes could not release is refused at once.
+func (p *Protector) allDoubts(h Hook, s Session, sc scope, f *finding) *finding {
+	if f == nil || !f.holds() {
+		return f
+	}
+	settled := map[string]bool{}
+	for m := range sc.confirmed {
+		settled[m] = true
+	}
+	all, reasons := *f, []string{f.Reason}
+	for {
+		for _, m := range *sc.held {
+			settled[m] = true
+		}
+		again, found := sc, len(*sc.held)
+		again.confirmed, again.notes = settled, &[]note{}
+		next := p.before(h, s, &again)
+		if next == nil {
+			break
+		}
+		if !next.holds() {
+			return next
+		}
+		if len(reasons) == 6 {
+			*sc.held = (*sc.held)[:found] // the rest has not been shown
+			reasons = append(reasons, "there is more in it to ask about after that")
+			break
+		}
+		if len(*sc.held) == found {
+			break
+		}
+		if !contains(reasons, next.Reason) {
+			reasons = append(reasons, next.Reason)
+		}
+	}
+	all.Reason = strings.Join(reasons, "; and ")
+	return &all
 }
 
 func (p *Protector) before(h Hook, s Session, shared *scope) *finding {

@@ -338,7 +338,8 @@ func (s *Session) taint(source string) {
 // hear records what the user asked for.
 func (s *Session) hear(prompt string) {
 	s.Agreed = isApproval(prompt)
-	if isYes(prompt) || s.restates(prompt) {
+	// A yes that names one address out of several answers for that one only.
+	if (isYes(prompt) || s.restates(prompt)) && (len(s.Held) < 2 || len(addresses(prompt)) == 0) {
 		s.Confirmed = merge(s.Confirmed, s.Held)
 	}
 	s.Held, s.HeldWords = nil, nil

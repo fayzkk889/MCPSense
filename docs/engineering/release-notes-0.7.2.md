@@ -21,6 +21,7 @@ MCPSense reads JavaScript and Python programs and works out what they are able t
 
 Also fixed:
 
+- One action is one question. If several things in it are in doubt, all of them are listed and one yes covers them. A yes that names one address covers only that one
 - Copies of settings in temporary folders are no longer treated as your real ones
 - Placeholder keys such as `ghp_TESTtestTEST...` no longer count as leaked. Values from your own settings always do
 - Throwaway folders that the assistant deletes, or makes again straight away, need fewer questions
