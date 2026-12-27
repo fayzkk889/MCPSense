@@ -17,7 +17,13 @@ import (
 // unsure is for an action that is only unexplained. It waits for the user,
 // unless an attack pointed to the place or nobody is there to answer.
 func (s scope) unsure(f finding, key, place string) *finding {
-	if s.held == nil || place != "" && s.fromAttack(place) {
+	if place != "" && s.fromAttack(place) {
+		return &f
+	}
+	if s.confirmed[mark("yes\x00"+key)] {
+		return nil // the user said yes to this, whichever check asks
+	}
+	if s.held == nil {
 		return &f
 	}
 	return s.hold(f.Rule, f.Reason, key)

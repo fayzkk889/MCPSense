@@ -52,6 +52,8 @@ Only your own message can release a held action. The assistant cannot answer for
 
 **The assistant helps too.** No list covers every wording. When a page or result is suspicious but not clearly an attack, it stays readable and the assistant is told what stands out and to ask you before acting on it. This is added to the rules and never replaces them, because an attack works by winning over the assistant.
 
+**Words are not deeds.** A test, a document or an editing script may mention a dangerous command without running it. MCPSense reads JavaScript and Python programs and works out what they are able to do. If a program cannot start other programs or reach the network, dangerous text inside it is only text. If the harmful step is in its code, it is blocked. If it could do it but only its texts mention it, you are asked once. A program that cannot be read with certainty gets the strict checks on every word.
+
 **Programs that cannot be read.** For a compiled or scrambled program MCPSense looks at where it came from, when it appeared and the words inside it. One from an unnamed download is blocked. One that appeared after outside content and mentions login files, remote control or is packed is held.
 
 Before deciding, MCPSense undoes disguises the way the shell and the receiver would: escapes, variables, wildcards, substitutions, look-alike letters, base64, hex, URL encoding and more, nested in any order. If a check itself fails, the action is stopped.
@@ -106,8 +108,8 @@ Of 146 network and tool attacks in another public collection (opened), 102 were 
 
 What it costs you:
 
-- 72 of 7,714 real actions from one developer's recent sessions were stopped or held (0.9%). 60 of the 72 came from one long session spent testing attacks. In the other 18 sessions it was 12 of 5,057, all of them questions. We looked at these sessions while fixing wrong blocks, so expect somewhat more on work we have not seen: before the fixes it was 88 of 7,714
-- We used to say 0.3%, from 29,049 older actions that the rules had been adjusted on. That was too kind
+- 30 of 7,714 real actions from one developer's recent sessions were stopped or held (0.4%). In 0.7.1 it was 72. 22 of the 30 came from one long session spent testing attacks; in the other 18 sessions it was 8 of 5,057, all of them questions. We fixed the rules while looking at these same sessions, so this is not a clean measurement: expect more on work we have not seen
+- On 29,049 older actions, also used while fixing, it was 32. In 0.7.1 it was 83. The attack results above did not change
 - 27 of 144 ordinary tasks from the same collections needed one yes. Most were payments to an account number that the user had not written
 
 Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,750 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.

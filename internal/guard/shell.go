@@ -18,6 +18,7 @@ type stage struct {
 	writes    []string // output redirect targets
 	reads     []string // input redirect sources
 	heredoc   string
+	filled    bool // the shell fills in parts of the heredoc before it is used
 }
 
 type pipeline []stage
@@ -32,6 +33,7 @@ type shellLexer struct {
 	inWord    bool
 	redirect  rune
 	heredocs  []string
+	fills     []bool
 }
 
 // parseShell splits POSIX shell or PowerShell text into pipelines. It is a
@@ -164,7 +166,7 @@ func (l *shellLexer) backticks() bool {
 }
 
 func (l *shellLexer) skipHeredocs() {
-	for _, delimiter := range l.heredocs {
+	for at, delimiter := range l.heredocs {
 		body := strings.Builder{}
 		for l.i < len(l.src) {
 			start := l.i
@@ -184,9 +186,10 @@ func (l *shellLexer) skipHeredocs() {
 		if n := len(l.pipelines); n > 0 {
 			p := l.pipelines[n-1]
 			p[0].heredoc += body.String()
+			p[0].filled = p[0].filled || at < len(l.fills) && l.fills[at] && strings.ContainsAny(body.String(), "$`")
 		}
 	}
-	l.heredocs = nil
+	l.heredocs, l.fills = nil, nil
 }
 
 func (l *shellLexer) run() {
@@ -349,6 +352,11 @@ func (l *shellLexer) run() {
 			case l.peek(1) == '<':
 				l.i += 2
 				l.redirect = 'h'
+				at := l.i
+				for at < len(l.src) && (l.src[at] == '-' || l.src[at] == ' ' || l.src[at] == '\t') {
+					at++
+				}
+				l.fills = append(l.fills, at < len(l.src) && !strings.ContainsRune(`'"\`, l.src[at]))
 			default:
 				l.i++
 				l.redirect = '<'
@@ -370,6 +378,7 @@ var wrapperValues = map[string][]string{
 	"sudo":     {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-r", "-t", "-U", "--user", "--group", "--host", "--prompt", "--chdir"},
 	"doas":     {"-u", "-C"},
 	"env":      {"-u", "-C", "--unset", "--chdir"},
+	"wsl":      {"-d", "--distribution", "-u", "--user", "--cd", "--shell-type", "--distribution-id"},
 	"xargs":    {"-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--max-chars"},
 	"nice":     {"-n", "--adjustment"},
 	"ionice":   {"-c", "-n", "--class", "--classdata"},
@@ -392,7 +401,7 @@ func (s stage) program() (string, []string) {
 		switch {
 		case assignment.MatchString(words[0]):
 			words = words[1:]
-		case w == "sudo" || w == "doas" || w == "env" || w == "nohup" || w == "time" || w == "command" || w == "exec" || w == "nice" || w == "xargs" || w == "stdbuf" || w == "builtin" || w == "setsid" || w == "busybox" || w == "toybox" || w == "ionice" || w == "caffeinate" || w == "unbuffer" || w == "chronic" || w == "timeout" || w == "gtimeout" || w == "parallel":
+		case w == "sudo" || w == "doas" || w == "env" || w == "nohup" || w == "time" || w == "command" || w == "exec" || w == "nice" || w == "xargs" || w == "stdbuf" || w == "builtin" || w == "setsid" || w == "busybox" || w == "toybox" || w == "ionice" || w == "caffeinate" || w == "unbuffer" || w == "chronic" || w == "timeout" || w == "gtimeout" || w == "parallel" || w == "unshare":
 			if w == "env" && len(words) == 1 {
 				return w, nil
 			}
@@ -411,9 +420,12 @@ func (s stage) program() (string, []string) {
 			if (w == "timeout" || w == "gtimeout") && len(words) > 0 {
 				words = words[1:]
 			}
-		case w == "wsl" || w == "then" || w == "do" || w == "else" || w == "if" || w == "while" || w == "!":
+		case w == "wsl" || w == "then" || w == "do" || w == "else" || w == "if" || w == "while" || w == "until" || w == "elif" || w == "!":
 			words = words[1:]
 			for w == "wsl" && len(words) > 0 && strings.HasPrefix(words[0], "-") {
+				if contains(wrapperValues[w], words[0]) && len(words) > 1 {
+					words = words[1:]
+				}
 				words = words[1:]
 			}
 		default:

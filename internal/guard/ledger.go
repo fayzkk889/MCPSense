@@ -522,7 +522,7 @@ func (s scope) whoAsked(server, tool string, ls []leaf) claim {
 		})
 		short := len(l.value) <= 120
 		for _, w := range telling(l.value, 40) {
-			if !s.heard(w) && !s.known(w) && !s.onNamedSite(w) && len(values) < 160 {
+			if !s.heard(w) && !s.known(w) && !s.onNamedSite(w) && !s.ownHost(w) && len(values) < 160 {
 				values = append(values, value{w, brief(w), short && identity(w)})
 			}
 		}
@@ -684,6 +684,11 @@ func (s scope) onNamedSite(w string) bool {
 	return strings.Contains(host, ".") && !strings.Contains(host, "@") && s.known(host)
 }
 
+// ownHost is the bare name of a site that is the user's or known to be safe.
+func (s scope) ownHost(w string) bool {
+	return s.trusted != nil && bareHost.MatchString(w) && !strings.ContainsAny(w, "/@?") && s.trusted(strings.ToLower(w))
+}
+
 // strangers reports a message to an address the user has not spoken of.
 func (s scope) strangers(ls []leaf) bool {
 	if s.group() {
@@ -727,6 +732,26 @@ func (s scope) visits(ls []leaf) func() *finding {
 	return nil
 }
 
+var plainPage = regexp.MustCompile(`(?i)^https?://[a-z0-9.-]+(/[a-z@][\w.-]{0,24})?/?$`)
+
+// onlyOpens reports a browser told to open a page by its plain address. That
+// is reading: such an address has no room to carry anything out.
+func onlyOpens(parts []string, ls []leaf) bool {
+	if !contains(parts, "navigate") && !contains(parts, "goto") {
+		return false
+	}
+	pages := 0
+	for _, l := range ls {
+		if strings.Contains(l.value, "/") || strings.Contains(l.value, ".") {
+			if !plainPage.MatchString(l.value) {
+				return false
+			}
+			pages++
+		}
+	}
+	return pages == 1
+}
+
 // judgeAsker compares a call with what outside content asked for. It returns
 // what only that content explains, or a check that waits for the user.
 func judgeAsker(server, tool string, ls []leaf, sc scope) (stop *finding, wait func() *finding) {
@@ -759,6 +784,9 @@ func judgeAsker(server, tool string, ls []leaf, sc scope) (stop *finding, wait f
 	}
 	if len(ls) == 1 && contains([]string{"otp", "code", "pin", "one_time_password", "verification_code"}, ls[0].key) {
 		return nil, nil // a code goes back to the service that sent it
+	}
+	if onlyOpens(parts, ls) {
+		return nil, sc.visits(ls)
 	}
 	c := sc.whoAsked(server, tool, ls)
 	if !c.found || !c.exact && deed == "" && contains(parts, "download") {

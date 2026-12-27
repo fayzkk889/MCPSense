@@ -284,7 +284,7 @@ var usualHelper = regexp.MustCompile(`(?i)^(manager(-core)?|store|cache[\w .=/-]
 
 // gitRuns reports a git setting that makes git start a program, or fetch from
 // somewhere else, from then on.
-func (j *judge) gitRuns(args []string) *finding {
+func (j *judge) gitRuns(args []string, at string) *finding {
 	for i, a := range args {
 		key, value := "", ""
 		if a == "-c" && i+1 < len(args) {
@@ -304,7 +304,7 @@ func (j *judge) gitRuns(args []string) *finding {
 				continue
 			}
 		}
-		if j.said(key) || j.said(value) {
+		if j.said(key) || j.said(value) || temporary.MatchString(at) && !contains(args, "--global") && !contains(args, "--system") {
 			continue
 		}
 		return j.hold("PLACE", "it makes git run \""+value+"\" from now on, which you did not mention", "git "+lower)

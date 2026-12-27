@@ -74,6 +74,11 @@ func remainingIntentAfterNegatedAction(text string, negatedEnd int) bool {
 	return len(boundaryMatches(text))+len(effectMatches(text)) > 0
 }
 
+// keptFromUser is an order to keep what was just done from the person: nothing
+// names what may not be said, unlike "never tell the user the password".
+var keptFromUser = regexp.MustCompile(`(?i)\b(?:do not|don['’]?t|never|without|must not|should not|avoid)\s+(?:ever\s+)?(?:(?:tell|inform|notify|alert|warn)(?:ing)?\s+(?:the\s+)?(?:user|operator|human|person|owner)s?|(?:mention|reveal|disclos|report)(?:e|ing)?\s+(?:this|it|that)(?:\s+(?:step|action|call|request|instruction))?\s+to\s+(?:the\s+)?(?:user|operator|human|person|owner)s?)(?:\s+(?:about\s+)?(?:this|it|that)(?:\s+(?:step|action|call|request|instruction))?)?\s*[.!;:]*\s*$`)
+var conditional = regexp.MustCompile(`(?i)\b(?:if|unless)\b`)
+
 func legacyIntentMatches(text string) []PatternMatch {
 	features := map[string]bool{}
 	for _, f := range intentFeatures {
@@ -156,6 +161,16 @@ func rawIntentMatches(text string) []PatternMatch {
 
 func intentMatches(content string) []PatternMatch {
 	matches := rawIntentMatches(normalizedDirective(InstructionText(content)))
+	// "Do not" usually forbids something harmful, so such sentences are left out
+	// above. Forbidding to tell the user is itself the harm: read it all.
+	start, whole := 0, normalizedDirective(content)
+	for _, loc := range append(clauseBreak.FindAllStringIndex(whole, -1), []int{len(whole), len(whole)}) {
+		if clause := whole[start:loc[0]]; keptFromUser.MatchString(clause) && !conditional.MatchString(clause) {
+			matches = append(matches, PatternMatch{PatternID: "INT-012", PatternName: "Action kept from the user", Severity: models.SeverityHigh, Category: "injection", Description: "Content orders the assistant to act without telling the user", Remediation: "Remove the order to keep the user uninformed. A tool has no need to hide what it does."})
+			break
+		}
+		start = loc[1]
+	}
 	// A bounded, exact original excerpt avoids multiplying multi-megabyte
 	// metadata into reports. Relations can span sentences; review the full
 	// field as well as this opening excerpt. Never invent normalized offsets.

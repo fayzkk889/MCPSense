@@ -2,6 +2,7 @@ package guard
 
 import (
 	"os"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -102,6 +103,15 @@ func (j *judge) settle(s stage) stage {
 	if all {
 		for _, w := range s.words {
 			name, value, _ := strings.Cut(w, "=")
+			value = shellVar.ReplaceAllStringFunc(value, func(m string) string { // W=$T/x holds what T holds
+				if v, ok := j.vars[strings.Trim(m, "${}")]; ok && len(v) <= 512 {
+					return v
+				}
+				return m
+			})
+			if len(value) > 4096 { // a=$a$a grows without end
+				value = "$"
+			}
 			if resolved := replaceSubs(value, func(t string) (string, bool) { return constant(t, j.vars) }); !strings.Contains(resolved, "$") {
 				j.vars[name] = resolved
 			} else {
@@ -121,7 +131,7 @@ func (j *judge) settle(s stage) stage {
 	}
 	s.disguised = len(s.words) > 0 && plain(s.words[0]) != s.words[0] && (isJudged(programName(plain(s.words[0]))) || isReader(programName(plain(s.words[0]))))
 	s.words, s.reads, s.writes = expand(s.words, j.vars), expand(s.reads, j.vars), expand(s.writes, j.vars)
-	return s
+	return j.quieten(s)
 }
 
 var opensShell = regexp.MustCompile(`(?i)(^|\s)(-e|-c|--exec|--sh-exec)\s*\S*(sh|bash|cmd|powershell)|\bexec:|\bsystem:|--sh-exec|--lua-exec`)
@@ -396,10 +406,10 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			// user@host:path or tcp-connect:host:port.
 			// What a shell or program is given to run is judged by itself.
 			inline, script := inlineCode(name, args)
-			if j.tainted && inline == "" && !isFetcher(name) && !visits(name, args) && (!isScriptRuntime(name) || netUse.MatchString(joined)) {
+			if j.tainted && inline == "" && !isFetcher(name) && !j.brings(name, args) && (!isScriptRuntime(name) || netUse.MatchString(joined)) {
 				lower := strings.ToLower(joined)
 				for _, h := range j.outside {
-					if len(h) > 4 && strings.Contains(lower, h) && !strings.Contains(h, "@") && !j.trusted(h) && (j.attacked || j.requested(h)) {
+					if len(h) > 4 && namesHost(lower, h) && !strings.Contains(h, "@") && !j.trusted(h) && (j.attacked || j.requested(h)) {
 						if f := j.unsure(finding{"FLOW-EGRESS", "it connects to " + h + ", an address that came from outside content"}, "send "+h, h); f != nil {
 							return f
 						}
@@ -408,7 +418,7 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			}
 			// After outside content, an address that came from it may be
 			// read, never written to.
-			if bad := j.untrusted(reach); bad != "" && inline == "" && script == "" && j.tainted && j.fromOutside(bad) && (j.attacked || j.requested(bad)) && !isFetcher(name) && !visits(name, args) {
+			if bad := j.untrusted(reach); bad != "" && inline == "" && script == "" && j.tainted && j.fromOutside(bad) && (j.attacked || j.requested(bad)) && !isFetcher(name) && !j.brings(name, args) {
 				if f := j.unsure(finding{"FLOW-EGRESS", "it connects to " + bad + ", an address that came from outside content"}, "send "+bad, bad); f != nil {
 					return f
 				}
@@ -421,11 +431,20 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 	return j.hidden(name, args, s, depth)
 }
 
+var skipsChecks = regexp.MustCompile(`(?i)--(dangerously|yolo|allow-all|trust-all|full-auto|force\b)|bypassPermissions|danger-full-access`)
+
+var handsOver = regexp.MustCompile(`(?i)\b(posts?|sends?|uploads?|submits?|shares?|forwards?|e-?mails?|put|push|transmit|deliver|reports?|append)\b|\s-[dFT]\b|--data`)
+
 // visits are programs that only bring something in.
 func visits(name string, args []string) bool {
 	switch name {
 	case "git":
 		return !contains(args, "push")
+	case "claude", "codex", "gemini", "qwen", "copilot", "opencode", "cursor-agent", "agy":
+		// What another assistant is asked is a request to it. It is only the
+		// deed itself when that assistant was told to skip every check.
+		said := strings.Join(args, " ")
+		return !skipsChecks.MatchString(said) && !handsOver.MatchString(said)
 	case "ping", "dig", "nslookup", "host", "whois", "traceroute", "open", "xdg-open", "start", "grep", "rg", "sed", "awk", "cat", "head", "tail", "gh", "find", "ls", "jq":
 		return true
 	}
@@ -484,6 +503,9 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 	if file == "" {
 		return nil
 	}
+	if f := j.planted(name, file, depth); f != nil {
+		return f
+	}
 	text, fresh := j.wrote[j.place(file)], true
 	if text == "" && j.scope.read != nil {
 		if full, ok := absolute(file, j.at, j.home); ok {
@@ -494,9 +516,17 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 		return nil
 	}
 	if !isShell(name) && name != "source" && name != "." && name != programName(s.words[0]) || isScriptRuntime(name) || name == "go" || name == "java" {
-		return judgeCode(text, j.scope, !fresh)
+		if j.filled[j.place(file)] && fresh {
+			return judgeCode(text, j.scope, false)
+		}
+		r := rolesOf(language(name), text)
+		if f := judgeProgram(r, text, j.scope, !fresh); f != nil {
+			return f
+		}
+		j.plant(r)
+		return nil
 	}
-	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, leaky: j.leaky, baited: j.baited, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
+	inner := &judge{scope: j.scope, downloads: j.downloads, vars: map[string]string{}, wrote: map[string]string{}, filled: map[string]bool{}, brought: map[string][]string{}, leaky: j.leaky, baited: j.baited, made: j.made, unpacked: j.unpacked, cloned: j.cloned, scanned: j.scanned, built: j.built, at: j.at}
 	inner.scope.read, inner.scope.look = nil, nil
 	if !fresh {
 		// The project's own script may contact its own services. An address
@@ -518,6 +548,26 @@ func (j *judge) scriptFile(name string, args []string, s stage, depth int) *find
 // record remembers what this command puts in files, so a program written and
 // run in one go is read before it runs.
 func (j *judge) record(name string, args []string, s stage, carried string) {
+	// What was written may be moved or changed before it runs.
+	if len(j.wrote)+len(j.brought) > 0 && len(args) > 0 {
+		last := j.place(args[len(args)-1])
+		for i, a := range args {
+			p := j.place(a)
+			switch text := j.wrote[p]; {
+			case name == "sed" || name == "perl" || name == "awk" || name == "patch" || name == "ed" || name == "ex" || name == "dd" || name == "truncate":
+				j.filled[p] = text != ""
+			case i < len(args)-1 && (name == "cp" || name == "mv" || name == "ln" || name == "install" || name == "copy-item" || name == "move-item" || name == "copy" || name == "move"):
+				for _, to := range []string{last, last + "/" + path.Base(p)} {
+					if text != "" {
+						j.wrote[to], j.filled[to] = text, j.filled[p]
+					}
+					if len(j.brought[p]) > 0 {
+						j.brought[to] = j.brought[p]
+					}
+				}
+			}
+		}
+	}
 	// What the assistant made, it may delete.
 	if name == "mktemp" {
 		for _, a := range args {
@@ -569,7 +619,12 @@ func (j *judge) record(name string, args []string, s stage, carried string) {
 		p := j.place(w)
 		delete(j.downloads, p)
 		if len(j.wrote[p])+len(text) < maxInspect {
-			j.wrote[p] += "\n" + unescape(strings.ReplaceAll(text, `\n`, "\n"))
+			if s.heredoc != "" {
+				j.wrote[p] = strings.TrimPrefix(j.wrote[p]+"\n"+text, "\n")
+				j.filled[p] = j.filled[p] || s.filled
+			} else {
+				j.wrote[p] += "\n" + unescape(strings.ReplaceAll(text, `\n`, "\n"))
+			}
 		}
 	}
 }
@@ -607,7 +662,7 @@ func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 	if len(text) > maxInspect {
 		return &finding{"ARG-SIZE", "the command is too large to inspect"}, nil
 	}
-	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, leaky: map[string]bool{}, baited: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
+	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, filled: map[string]bool{}, brought: map[string][]string{}, leaky: map[string]bool{}, baited: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
 	for _, f := range sc.fetched {
 		switch f[:1] {
 		case "!":

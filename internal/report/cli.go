@@ -47,23 +47,23 @@ func (r *CLIReporter) Write(report *models.Report, w io.Writer) error {
 func (r *CLIReporter) writeHeader(w io.Writer, report *models.Report) {
 	line := strings.Repeat("=", 54)
 	fmt.Fprint(w, "\n")
-	fmt.Fprint(w, colorBold.Sprint("╔"+line+"╗\n"))
-	header := fmt.Sprintf("mcpsense v%s — MCP Server Security Scanner", AppVersion)
-	fmt.Fprint(w, colorBold.Sprint(fmt.Sprintf("║  %-52s║\n", truncate(header, 52))))
-	fmt.Fprint(w, colorBold.Sprint("╠"+line+"╣\n"))
-	fmt.Fprint(w, colorBold.Sprint("║  "))
+	fmt.Fprint(w, colorBold.Sprint("+"+line+"+\n"))
+	header := fmt.Sprintf("mcpsense v%s - MCP Server Security Scanner", AppVersion)
+	fmt.Fprint(w, colorBold.Sprint(fmt.Sprintf("|  %-52s|\n", truncate(header, 52))))
+	fmt.Fprint(w, colorBold.Sprint("+"+line+"+\n"))
+	fmt.Fprint(w, colorBold.Sprint("|  "))
 	fmt.Fprintf(w, "Target:  %-43s", truncate(report.Target, 43))
-	fmt.Fprint(w, colorBold.Sprint("║\n"))
-	fmt.Fprint(w, colorBold.Sprint("║  "))
+	fmt.Fprint(w, colorBold.Sprint("|\n"))
+	fmt.Fprint(w, colorBold.Sprint("|  "))
 	fmt.Fprintf(w, "Mode:    %-43s", truncate(report.ScanMode, 43))
-	fmt.Fprint(w, colorBold.Sprint("║\n"))
-	fmt.Fprint(w, colorBold.Sprint("║  "))
+	fmt.Fprint(w, colorBold.Sprint("|\n"))
+	fmt.Fprint(w, colorBold.Sprint("|  "))
 	scoreStr := fmt.Sprintf("%d/100 (finding score)", report.Score)
 	scoreColored := scoreColor(report.Score).Sprint(scoreStr)
 	padding := 43 - len(scoreStr)
 	fmt.Fprintf(w, "Score:   %s%s", scoreColored, strings.Repeat(" ", padding))
-	fmt.Fprint(w, colorBold.Sprint("║\n"))
-	fmt.Fprint(w, colorBold.Sprint("╚"+line+"╝\n"))
+	fmt.Fprint(w, colorBold.Sprint("|\n"))
+	fmt.Fprint(w, colorBold.Sprint("+"+line+"+\n"))
 	fmt.Fprintf(w, "  Version: %s\n", AppVersion)
 	fmt.Fprintln(w, "  Score summarizes detected findings; it is not a probability of safety.")
 	fmt.Fprintln(w, "  Metadata screening cannot prove that an integration is safe.")
@@ -147,7 +147,7 @@ func (r *CLIReporter) writeFinding(w io.Writer, f models.Finding) {
 		fmt.Fprintf(w, "           %s\n", colorCyan.Sprint(label+f.Location.ToolName))
 	}
 
-	fmt.Fprintf(w, "           %s %s\n", colorHiBlack("→"), f.Description)
+	fmt.Fprintf(w, "           %s %s\n", colorHiBlack("->"), f.Description)
 	fmt.Fprintf(w, "           %s %s\n", colorBold.Sprint("Fix:"), f.Remediation)
 
 	if r.ShowDiff && (f.DiffOld != "" || f.DiffNew != "") {
@@ -159,7 +159,7 @@ func (r *CLIReporter) writeFinding(w io.Writer, f models.Finding) {
 }
 
 func (r *CLIReporter) writeSummary(w io.Writer, report *models.Report) {
-	divider := strings.Repeat("─", 56)
+	divider := strings.Repeat("-", 56)
 	fmt.Fprintf(w, "  %s\n", divider)
 
 	parts := []string{}
@@ -171,7 +171,7 @@ func (r *CLIReporter) writeSummary(w io.Writer, report *models.Report) {
 		label := fmt.Sprintf("%d %s", count, capitalizeFirst(string(sev)))
 		parts = append(parts, severityColor(sev).Sprint(label))
 	}
-	fmt.Fprintf(w, "  Summary: %s\n", strings.Join(parts, " │ "))
+	fmt.Fprintf(w, "  Summary: %s\n", strings.Join(parts, " | "))
 
 	if len(report.Summary.ByOWASP) > 0 {
 		owaspParts := []string{}

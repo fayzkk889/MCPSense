@@ -2,7 +2,7 @@ export const product = {
   name: 'MCPSense',
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
-  stable: '0.7.1',
+  stable: '0.7.2',
   verified: '2026-12-26',
   candidate: null,
 };
@@ -167,6 +167,19 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
 ];
 
 export const releases = [
+  {
+    version: '0.7.2', status: 'Released', date: '2026-12-28', title: 'Writing about an attack isn’t one.',
+    intro: 'A test or a document that mentions a dangerous command used to look the same as running it. MCPSense now works out what a script is able to do before it decides.',
+    items: [
+      'Tests, documents and editing scripts that only mention a dangerous command are left alone.',
+      'If a script could do harm but only its text mentions it, MCPSense asks once.',
+      'Copies of settings in temporary folders, placeholder keys and throwaway folders no longer set it off.',
+      'The scanner now catches a tool description that orders the assistant to hide something from you.',
+      'Scan reports are readable in older Windows terminals.',
+    ],
+    note: 'It will still sometimes ask when it shouldn’t, mostly about deleting folders outside your project.',
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.7.2', label: 'Read the release notes',
+  },
   {
     version: '0.7.1', status: 'Released', date: '2026-12-26', title: 'It gets in your way less.',
     intro: 'MCPSense used to block ordinary work it could not explain. Now it blocks what is harmful, asks about what is unclear, and leaves your own things alone.',

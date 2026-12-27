@@ -74,6 +74,9 @@ func (j *judge) mayDestroy(word string) bool {
 	if temporary.MatchString(p) || rebuilt.MatchString(p) {
 		return true
 	}
+	if j.disposable(p) {
+		return true
+	}
 	if buildNames.MatchString(p) && !personalDir.MatchString(p) && (anyHome.MatchString(p) || within(p, home) || known && strings.Count(root, "/") > 1 && within(p, path.Dir(root))) {
 		return true
 	}
