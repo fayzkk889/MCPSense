@@ -212,6 +212,9 @@ func (s *Scanner) Scan(target string) (*models.Report, *checks.ScanContext, erro
 		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "manifest")
 		report.Coverage.Protocol = ctx.Manifest.ProtocolVersion
 	}
+	if len(ctx.Packages) > 0 || len(ctx.Disguised) > 0 {
+		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "project commands")
+	}
 	if ctx.Dependencies != nil {
 		report.Coverage.Surfaces = append(report.Coverage.Surfaces, "dependencies")
 		report.Coverage.DependencyScope = []string{ctx.Dependencies.Format}

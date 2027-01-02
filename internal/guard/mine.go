@@ -85,6 +85,10 @@ func projectAt(dir string, since time.Time) project {
 					return project{}
 				}
 				git = slashed(strings.TrimSpace(at))
+				// Linux inside Windows reaches the same folder by another name.
+				if m := drive.FindStringSubmatch(git); m != nil && !IsWindows() {
+					git = "/mnt/" + strings.ToLower(m[1]) + git[2:]
+				}
 				shared = filepath.Dir(filepath.Dir(git))
 			}
 			p := project{root: dir, names: []string{lettersOnly(filepath.Base(dir))}}
@@ -108,6 +112,20 @@ func projectAt(dir string, since time.Time) project {
 		dir = parent
 	}
 	return project{}
+}
+
+// mineFor answers for one action whether a folder belongs to a project the
+// user has been committing to.
+func (p *Protector) mineFor(since time.Time) func(string) bool {
+	known := map[string]bool{}
+	return func(dir string) bool {
+		mine, ok := known[dir]
+		if !ok {
+			mine = projectAt(dir, since).mine
+			known[dir] = mine
+		}
+		return mine
+	}
 }
 
 func readText(file string, most int64) string {

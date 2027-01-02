@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/fayzkk889/MCPSense/internal/checks"
+	"github.com/fayzkk889/MCPSense/internal/guard"
 	"github.com/fayzkk889/MCPSense/internal/jsonpolicy"
 	"github.com/fayzkk889/MCPSense/internal/models"
 	"github.com/fayzkk889/MCPSense/internal/utils"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 )
 
 func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
@@ -43,6 +45,14 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 	note(found.Built, "NOT checked, because it holds built files. To check them, scan that folder itself.")
 	total := 0
 	count := 0
+	editors := []string{} // folders that VS Code starts something in
+	defer func() {
+		for _, dir := range editors {
+			if len(ctx.Packages) < 200 && !slices.Contains(ctx.Packages, dir) {
+				ctx.Packages = append(ctx.Packages, dir)
+			}
+		}
+	}()
 	return filepath.WalkDir(target, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -52,6 +62,18 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if d.Type().IsRegular() && s.selected("SEC-017") {
+			if kind := guard.Disguised(path); kind != "" {
+				if ctx.Disguised == nil {
+					ctx.Disguised = map[string]string{}
+				}
+				ctx.Disguised[path] = kind
+				ctx.InputPaths = append(ctx.InputPaths, path)
+			}
+		}
+		if d.Name() == "tasks.json" && filepath.Base(filepath.Dir(path)) == ".vscode" {
+			editors = append(editors, filepath.Dir(filepath.Dir(path)))
 		}
 		switch d.Name() {
 		case "manifest.json", "mcp.json", "mcp-config.json", "mcpconfig.json", ".mcp.json", "claude_desktop_config.json", "package.json":
@@ -91,6 +113,9 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 			}
 		}
 		if d.Name() == "package.json" {
+			if raw["scripts"] != nil && len(ctx.Packages) < 200 {
+				ctx.Packages = append(ctx.Packages, filepath.Dir(path))
+			}
 			embedded, ok := raw["mcp"]
 			if !ok {
 				return nil

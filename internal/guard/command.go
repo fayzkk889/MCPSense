@@ -19,6 +19,7 @@ type scope struct {
 	agreed    bool            // the user just accepted the assistant's proposal
 	outside   []string        // addresses that appeared in outside content
 	cwd, home string
+	mine      func(dir string) bool    // the user has been committing in this folder
 	read      func(path string) string // a local script's text, or ""
 	fetched   []string                 // files this session downloaded from unnamed places
 
@@ -343,6 +344,8 @@ type judge struct {
 	scanned   map[string]bool     // programs already looked at
 	built     map[string]bool     // folders where the session compiled something
 	baited    map[string]bool     // files just written that open private keys
+	spoken    string              // the program as the command names it
+	tour      *tour               // the walk through the project this command starts
 }
 
 // place names a file the same way wherever the command stands.

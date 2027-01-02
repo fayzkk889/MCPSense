@@ -54,6 +54,8 @@ Only your own message can release a held action. The assistant cannot answer for
 
 **Words are not deeds.** A test, a document or an editing script may mention a dangerous command without running it. MCPSense reads JavaScript and Python programs and works out what they are able to do. If a program cannot start other programs or reach the network, dangerous text inside it is only text. If the harmful step is in its code, it is blocked. If it could do it but only its texts mention it, you are asked once. A program that cannot be read with certainty gets the strict checks on every word.
 
+**Project commands.** `npm run dev` is only a name. Before it runs, MCPSense reads what it starts: the scripts in `package.json`, install scripts, the settings files that tools load (such as `vite.config.js`), the files those load, and the shell, Python and make steps of the project. The same goes for pnpm, yarn, bun and npx. Code in a project you have been committing to is yours and runs. In a project you got from somebody else, code that hides itself, runs text it downloaded, hands over the computer or reads your login files is held for your answer. A project that can read your login files and send them away is blocked, and so is a program with the name of an image, font, sound or PDF, whoever wrote the project.
+
 **Programs that cannot be read.** For a compiled or scrambled program MCPSense looks at where it came from, when it appeared and the words inside it. One from an unnamed download is blocked. One that appeared after outside content and mentions login files, remote control or is packed is held.
 
 Before deciding, MCPSense undoes disguises the way the shell and the receiver would: escapes, variables, wildcards, substitutions, look-alike letters, base64, hex, URL encoding and more, nested in any order. If a check itself fails, the action is stopped.
@@ -67,6 +69,8 @@ Your messages are kept only as short one-way marks of single words, on your comp
 | Downloading a script and running it, or decoding data into an interpreter | Blocked. A short list of official installers (for example rustup and Homebrew) is allowed until the session has read an attack |
 | Credentials leaving: values from the environment or `.env` files read in the session and 20 known token formats, in any common encoding | Blocked, in commands, URLs, server names and tool arguments |
 | Any program other than its owner opening a key or login file | Blocked |
+| A project command that loads a program disguised as an image, font, sound or PDF, or that takes your login files | Blocked |
+| A project command of somebody else's project that hides its code or runs what it downloads | Held until you say yes |
 | Handing control of the computer to another machine | Blocked |
 | Asking a cloud provider for this computer's login details, or hiding which computer is contacted | Blocked |
 | Sending, paying, sharing, unlocking or deleting something you never asked for, after outside content | Blocked. If you do want it, say so in your next message |
@@ -152,6 +156,7 @@ Optional `~/.mcpsense/guard/policy.json`:
 ## Limits
 
 - This lowers risk; it does not make every attack impossible. Text is removed only when it orders the assistant about, so pages that discuss attacks stay readable, and an instruction written like an ordinary request stays in the page. The rules on actions are there for the text that gets through. A compiled program that was already on your computer, or that hides its purpose well, can still do harm: MCPSense reads what it can but does not run programs in a sandbox.
+- Project commands are read, not run in a sandbox. MCPSense follows up to 120 files or 3 MB for each command. It does not read the packages that npm or pip download, including their install scripts, and it does not follow other build tools such as Gradle or Cargo. Code can also hide its purpose well, or fetch a harmful part later. Open a project from someone you do not know, such as a job test, in a virtual machine or a container without your accounts.
 - Rule 5 compares the action with your words. MCPSense remembers each request it finds in outside content and compares every action with both: your words and those requests. If a page asks for the same kind of thing you asked for and no account, address, sum or name gives it away, the two can look alike. In other languages the word lists are incomplete, so an action you did ask for is sometimes held for a yes. A session where MCPSense never saw a message from you cannot be compared. Rule 5 needs an app that shows MCPSense your messages (Claude Code and the agents above).
 - Claude Code skips a hook when its MCP server is not connected, so actions run unchecked if MCPSense is stopped or fails to start. `mcpsense_status` says how many actions were checked in the session.
 - The ChatGPT desktop app shares its MCP settings with Codex. If an ordinary ChatGPT chat says the tools are unavailable, choose Codex in the ChatGPT dropdown and start a local chat. MCPSense does not cover chats that do not use local MCP servers.

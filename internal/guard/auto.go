@@ -213,7 +213,7 @@ func (p *Protector) scope(s Session) scope {
 		return out
 	}
 	return scope{
-		words: heard, agreed: s.Agreed, named: s.Named, hostile: s.Hostile, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, fetched: append(append([]string{}, s.Fetched...), s.Scanned...),
+		words: heard, agreed: s.Agreed, named: s.Named, hostile: s.Hostile, outside: append(append([]string{}, s.Seen...), s.Hostile...), home: home, read: readScript, mine: p.mineFor(s.Tainted), fetched: append(append([]string{}, s.Fetched...), s.Scanned...),
 		tainted: !s.Tainted.IsZero(), attacked: len(s.Hostile) > 0 || s.Attacked,
 		trusted: func(h string) bool {
 			return localHost(h) || hostAllowed(p.Policy.AllowHosts, h) || hostAllowed(knownHosts, h) && !(hostAllowed(sharedHosts, h) && (contains(s.Seen, h) || contains(s.Hostile, h)) && !hostAllowed(s.Named, h)) || !hostAllowed(s.Hostile, h) && (hostAllowed(s.Named, h) || !hostAllowed(s.Seen, h) && (len(site(h)) >= 4 && own.said(site(h)) || ownServer(home, h)))
