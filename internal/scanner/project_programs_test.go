@@ -72,6 +72,8 @@ func TestOrdinaryProjectFilesAreNotReported(t *testing.T) {
 		"public/icon.svg":    `<svg xmlns="http://www.w3.org/2000/svg"><script>fetch('/x').then(r=>r.json())</script></svg>`,
 		"public/a.png":       "\x89PNG\r\n\x1a\nrequire('child_process')",
 		"public/b.ico":       "",
+		"dist/icon.svg":      `<svg xmlns="http://www.w3.org/2000/svg"/>`,
+		"dist/main.js":       iconProgram,
 	})
 	if len(got) != 0 {
 		t.Errorf("%+v", got)

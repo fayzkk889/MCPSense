@@ -2,7 +2,7 @@ export const product = {
   name: 'MCPSense',
   origin: 'https://mcpsense.site',
   github: 'https://github.com/fayzkk889/MCPSense',
-  stable: '0.7.2',
+  stable: '0.7.3',
   verified: '2026-12-26',
   candidate: null,
 };
@@ -167,6 +167,18 @@ mcpsense mcp install --client vscode --root .</code></pre><p>Use MCPSense 0.5.0 
 ];
 
 export const releases = [
+  {
+    version: '0.7.3', status: 'Released', date: '2027-01-02', title: 'npm run dev is only a name.',
+    intro: 'A project someone sends you can hide a program in an image and start it with an ordinary command. MCPSense now reads what a project command starts before it runs.',
+    items: [
+      'A program with the name of an image, font, sound or PDF is blocked before it runs.',
+      'It follows package.json scripts, install scripts, tool settings and the files they load. Shell, Python and make steps too.',
+      'A project you’ve been committing to keeps running. In one you haven’t, hidden code and code that runs what it downloads wait for your answer.',
+      'The scanner finds the same things without running anything. Version 0.7.2 gave such a project 100/100, so scan again if you relied on that.',
+    ],
+    note: 'It doesn’t read the packages that npm or pip download. Open a project from someone you don’t know in a virtual machine or a container.',
+    link: 'https://github.com/fayzkk889/MCPSense/releases/tag/v0.7.3', label: 'Read the release notes',
+  },
   {
     version: '0.7.2', status: 'Released', date: '2026-12-28', title: 'Writing about an attack isn’t one.',
     intro: 'A test or a document that mentions a dangerous command used to look the same as running it. MCPSense now works out what a script is able to do before it decides.',

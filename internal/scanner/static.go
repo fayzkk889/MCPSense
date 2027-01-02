@@ -59,19 +59,14 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 		}
 		if d.IsDir() {
 			if utils.SkipDirectory(d.Name()) && path != target {
+				if n := d.Name(); n == "dist" || n == "build" || n == "bin" {
+					s.disguisedIn(target, path, ctx)
+				}
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && s.selected("SEC-017") {
-			if kind := guard.Disguised(path); kind != "" {
-				if ctx.Disguised == nil {
-					ctx.Disguised = map[string]string{}
-				}
-				ctx.Disguised[path] = kind
-				ctx.InputPaths = append(ctx.InputPaths, path)
-			}
-		}
+		s.disguised(path, d, ctx)
 		if d.Name() == "tasks.json" && filepath.Base(filepath.Dir(path)) == ".vscode" {
 			editors = append(editors, filepath.Dir(filepath.Dir(path)))
 		}
@@ -147,6 +142,46 @@ func (s *Scanner) scanStatic(target string, ctx *checks.ScanContext) error {
 		ctx.Manifest = &m
 		ctx.ManifestFile = path
 		ctx.InputPaths = append(ctx.InputPaths, path)
+		return nil
+	})
+}
+
+// disguised notes a program that has the name of an image or other data.
+func (s *Scanner) disguised(path string, d os.DirEntry, ctx *checks.ScanContext) {
+	if !d.Type().IsRegular() || !s.selected("SEC-017") {
+		return
+	}
+	if kind := guard.Disguised(path); kind != "" {
+		if ctx.Disguised == nil {
+			ctx.Disguised = map[string]string{}
+		}
+		ctx.Disguised[path] = kind
+		ctx.InputPaths = append(ctx.InputPaths, path)
+	}
+}
+
+// disguisedIn looks for such programs in a folder of built files. The rest of
+// the folder is not checked here, and what cannot be opened is passed over.
+func (s *Scanner) disguisedIn(target, dir string, ctx *checks.ScanContext) {
+	left := 20000
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if left--; left < 0 {
+			ctx.Notes = append(ctx.Notes, s.short(target, dir)+" was only partly checked for programs disguised as images, because it holds too many files.")
+			return filepath.SkipAll
+		}
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); n == "node_modules" || n == ".git" || n == "vendor" || n == "__pycache__" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		s.disguised(path, d, ctx)
 		return nil
 	})
 }
