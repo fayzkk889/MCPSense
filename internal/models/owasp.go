@@ -50,6 +50,7 @@ var checkToOWASP = map[string]string{
 	"SEC-014": "MCP05:2025", // Config command injection -> Command Injection & Execution
 	"SEC-015": "MCP01:2025", // Sensitive env var leakage -> Token Mismanagement & Secret Exposure
 	"SEC-016": "MCP04:2025", // Unverified server source -> Software Supply Chain Attacks
+	"SEC-017": "MCP04:2025", // Harmful or hidden project program -> Software Supply Chain Attacks
 
 	// Drift detection checks
 	"DRIFT-001": "MCP02:2025", // New tool added -> Privilege Escalation via Scope Creep

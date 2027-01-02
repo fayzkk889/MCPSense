@@ -22,6 +22,8 @@ type ScanContext struct {
 	Manifest       *models.MCPManifest
 	ClientConfig   *models.MCPClientConfig
 	SourceFiles    map[string]string
+	Packages       []string          // folders with a package.json that has commands
+	Disguised      map[string]string // programs named like data, and what they pretend to be
 	SkillFiles     map[string]string // path -> content, for skill scanning
 	AgentSettings  map[string]string // path -> content: agent settings and repository .env files; never echo values
 	Patterns       *detection.PatternEngine
@@ -74,6 +76,9 @@ func NewRegistry() *Registry {
 	r.Register(&ConfigCommandInjectionCheck{})
 	r.Register(&ConfigEnvLeakageCheck{})
 	r.Register(&ConfigUnverifiedSourceCheck{})
+
+	// Project checks
+	r.Register(&ProjectProgramCheck{})
 
 	// Skill scanning checks
 	r.Register(&SkillInjectionCheck{})

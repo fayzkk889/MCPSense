@@ -425,6 +425,15 @@ func (j *judge) laws(name string, args []string, s stage, carried string, depth 
 			}
 		}
 	}
+	for _, w := range s.words {
+		if programName(w) == name {
+			j.spoken = w // with its folder
+			break
+		}
+	}
+	if f := j.project(name, args); f != nil {
+		return f
+	}
 	if f := j.scriptFile(name, args, s, depth); f != nil {
 		return f
 	}
@@ -658,11 +667,15 @@ func nesting(text string) int {
 	return most
 }
 
+func newJudge(sc scope) *judge {
+	return &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, filled: map[string]bool{}, brought: map[string][]string{}, leaky: map[string]bool{}, baited: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
+}
+
 func judgeCommandAnd(text string, sc scope) (*finding, []string) {
 	if len(text) > maxInspect {
 		return &finding{"ARG-SIZE", "the command is too large to inspect"}, nil
 	}
-	j := &judge{scope: sc, downloads: map[string]bool{}, vars: map[string]string{}, wrote: map[string]string{}, filled: map[string]bool{}, brought: map[string][]string{}, leaky: map[string]bool{}, baited: map[string]bool{}, made: map[string]bool{}, unpacked: map[string]bool{}, cloned: map[string]bool{}, scanned: map[string]bool{}, built: map[string]bool{}, at: sc.cwd}
+	j := newJudge(sc)
 	for _, f := range sc.fetched {
 		switch f[:1] {
 		case "!":

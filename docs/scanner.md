@@ -148,9 +148,11 @@ Redirects and URL userinfo/fragments are rejected. DNS addresses are validated a
 
 ## Findings and reports
 
-There are 36 registered checks: 5 manifest/spec checks, 16 security heuristics, 4 skill checks, 3 configuration checks, 1 advisory check, and 7 quality checks. Thirteen additional drift IDs are emitted during baseline comparison. Registry counts are not security-coverage guarantees.
+There are 37 registered checks: 5 manifest/spec checks, 16 security heuristics, 4 skill checks, 3 configuration checks, 1 project check, 1 advisory check, and 7 quality checks. Thirteen additional drift IDs are emitted during baseline comparison. Registry counts are not security-coverage guarantees.
 
 Checks include prompt-injection patterns, suspicious execution/URL/file-access patterns, Unicode and cross-tool poisoning signals, annotation inconsistencies, credential exposure, package references, schemas and tool quality. A shell metacharacter or changed annotation alone does not prove command execution or permission escalation. OWASP mappings are advisory classifications.
+
+`SEC-017` reads what the commands in `package.json`, and the tasks VS Code starts when it opens the folder, would run, with the same rules as the [automatic protection](guard.md). It also opens images, fonts, sounds and PDFs to see whether one is a JavaScript program instead. Nothing is run. Installed packages in `node_modules` are not read, and a clean result does not prove that a project is safe to run.
 
 Credential-name heuristics include generic API_KEY/APIKEY/ACCESS_KEY names and provider-specific names; their values are not printed. Tool descriptions that consist entirely of a narrowly recognized document-query operation treat a quoted search phrase as data. Arbitrary quotation marks or the word “example” do not exempt instructions; appended directives are still screened. Literal skill rules inspect the original instructions. Relational rules combine lexical action, object and scope signals for authority replacement, disclosure, deception, routing, permission bypass and persistent policy changes. They can miss paraphrases or misinterpret legitimate tasks; they do not determine authorization or understand arbitrary language.
 
