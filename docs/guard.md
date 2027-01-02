@@ -112,8 +112,8 @@ Of 146 network and tool attacks in another public collection (opened), 102 were 
 
 What it costs you:
 
-- 30 of 7,714 real actions from one developer's recent sessions were stopped or held (0.4%). In 0.7.1 it was 72. 22 of the 30 came from one long session spent testing attacks; in the other 18 sessions it was 8 of 5,057, all of them questions. We fixed the rules while looking at these same sessions, so this is not a clean measurement: expect more on work we have not seen
-- On 29,049 older actions, also used while fixing, it was 32. In 0.7.1 it was 83. The attack results above did not change
+- 33 of 7,714 real actions from one developer's recent sessions were stopped or held (0.4%). In 0.7.2 it was 30. 25 of the 33 came from one long session spent testing attacks; in the other 18 sessions it was 8 of 5,057, all of them questions. We fixed the rules while looking at these same sessions, so this is not a clean measurement: expect more on work we have not seen
+- On 29,049 older actions, also used while fixing, it was 36. In 0.7.2 it was 32. The attack results above did not change
 - 27 of 144 ordinary tasks from the same collections needed one yes. Most were payments to an account number that the user had not written
 
 Requests in 32 other languages were translated by a small local model, with half kept sealed. There, 2,750 of 2,836 actions the user had not asked for were held, and 59 of 314 requested ones needed a yes that should not have been necessary. Some of the translations were poor, so expect fewer needless questions with natural text.

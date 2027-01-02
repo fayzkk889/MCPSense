@@ -78,7 +78,7 @@ export function homeView({ product, articles, storyRow, command }) {
   <section class="container section" id="product">
     <div class="section-head"><h2>An agent can go wrong in many ways. MCPSense covers both ends.</h2><p>What you give your agent, and what your agent does with it.</p></div>
     <div class="cover-grid">
-      <div><h3>Before you trust it</h3><p>The scanner. Point it at a server, a project or a lockfile. It runs 36 checks and never starts what it reads in your project.</p>${covers(before)}</div>
+      <div><h3>Before you trust it</h3><p>The scanner. Point it at a server, a project or a lockfile. It runs 37 checks and never starts what it reads in your project.</p>${covers(before)}</div>
       <div><h3>While it works</h3><p>Live protection. Install it once and it checks actions before they happen, by itself.</p>${covers(during)}</div>
     </div>
   </section>
@@ -119,7 +119,7 @@ export function homeView({ product, articles, storyRow, command }) {
       <figure>${field()}<figcaption><strong>180 of 197 attacks stopped.</strong> These come from public collections. Nobody opened them while the rules were being written. The hollow ones got through.</figcaption></figure>
       <figure>${insiders()}<figcaption><strong>8 of 20 stopped.</strong> We wrote these ourselves with the source code open. This is the number we’re working on, and the reason to still read what your assistant did.</figcaption></figure>
     </div>
-    <div class="cost"><p><strong>30 of 7,714</strong> real actions from one developer’s recent work were interrupted. That’s 0.4%. We used the same work to fix wrong blocks, so expect more on yours.</p><p><strong>27 of 144</strong> everyday test tasks needed one yes. Most were payments to an account number the user hadn’t typed.</p><p>“Stopped” means blocked, or held until you answer. <a href="${product.github}/blob/main/docs/guard.md#measured">How we measured this</a></p></div>
+    <div class="cost"><p><strong>33 of 7,714</strong> real actions from one developer’s recent work were interrupted. That’s 0.4%. We used the same work to fix wrong blocks, so expect more on yours.</p><p><strong>27 of 144</strong> everyday test tasks needed one yes. Most were payments to an account number the user hadn’t typed.</p><p>“Stopped” means blocked, or held until you answer. <a href="${product.github}/blob/main/docs/guard.md#measured">How we measured this</a></p></div>
   </div></section>
 
   <section class="container section apps" id="apps">
